@@ -10,7 +10,7 @@ MangoCTM is an independent Arch Linux package for [MangoWM](https://github.com/m
 
 ## Tested scope and performance
 
-The **0.19.9-1 package** was tested on a Lenovo G580 with Intel HD Graphics 4000 (Ivy Bridge, i915), internal 1366×768 60 Hz display, Arch Linux, MangoWM 0.19.9, wlroots 0.20.2 and SceneFX 0.5. Physical readback and visual checks covered grayscale, neutral and 1.5 saturation, Noctalia Night Light, VT returns, a brief monitor toggle and normal exit. The installed 0.19.9-1 package has also been used daily. These are specific observations, not a compatibility guarantee.
+The **0.19.9-1 package** was tested on a Intel HD Graphics 4000 (Ivy Bridge, i915), internal 1366×768 60 Hz display, Arch Linux, MangoWM 0.19.9, wlroots 0.20.2 and SceneFX 0.5. Physical readback and visual checks covered grayscale, neutral and 1.5 saturation, Noctalia Night Light, VT returns, a brief monitor toggle and normal exit. The installed 0.19.9-1 package has also been used daily. These are specific observations, not a compatibility guarantee.
 
 An **earlier MangoWM 0.19.0 checkpoint**, not the packaged 0.19.9-1 release, was measured with three 40-second `pidstat` samples per setting during the same 640×360/24 fps software-decoded `mpv --vo=wlshm` workload: compositor CPU mean **6.34%** at 1.0 vs **6.20%** at 1.5 (percentage of one CPU); RSS ranges **81,300–81,396 KiB** vs **80,856–81,076 KiB**. The difference is within observed variation. GPU use and 0.19.9-1 performance were not measured; no zero-overhead or speedup claim is made.
 
