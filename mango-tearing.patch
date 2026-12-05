@@ -1,0 +1,68 @@
+diff --git a/include/mango/manage/saturation.h b/include/mango/manage/saturation.h
+index 5351e0ab..ea6b4d12 100644
+--- a/include/mango/manage/saturation.h
++++ b/include/mango/manage/saturation.h
+@@ -36,4 +36,9 @@ static inline void mango_saturation_reconfigure(float *desired, bool *pending,
+ 	*failed = false;
+ }
+ 
++// CTM changes and asynchronous tearing page flips must not share a commit.
++static inline bool mango_saturation_allow_tearing(bool requested, bool ctm_changing) {
++	return requested && !ctm_changing;
++}
++
+ #endif
+diff --git a/src/manage/monitor.c b/src/manage/monitor.c
+index c121998f..0b44dc2e 100644
+--- a/src/manage/monitor.c
++++ b/src/manage/monitor.c
+@@ -413,6 +413,8 @@ static void monitor_stage_ctm(Monitor *m, struct wlr_output_state *state) {
+ }
+ 
+ static bool monitor_commit_ctm_fallback(Monitor *m, struct wlr_output_state *state) {
++	state->tearing_page_flip = mango_saturation_allow_tearing(
++		state->tearing_page_flip, state->committed & WLR_OUTPUT_STATE_CTM);
+ 	if (wlr_output_commit_state(m->wlr_output, state)) {
+ 		if (state->committed & WLR_OUTPUT_STATE_CTM)
+ 			m->ctm_pending = false;
+@@ -432,7 +434,11 @@ static bool monitor_commit_ctm_fallback(Monitor *m, struct wlr_output_state *sta
+ 	wlr_output_state_set_ctm(state, NULL);
+ 	if (wlr_output_commit_state(m->wlr_output, state))
+ 		return true;
+-	// A neutral reset is not supported either. Preserve the usable output.
++	mango_error(true, WLR_ERROR,
++				"Neutral CTM fallback failed on %s; hardware CTM state is "
++				"UNKNOWN. Read back the CRTC CTM before claiming restoration",
++				m->wlr_output->name);
++	// Preserve the usable output, but do not claim that hardware is neutral.
+ 	state->committed &= ~WLR_OUTPUT_STATE_CTM;
+ 	return wlr_output_commit_state(m->wlr_output, state);
+ }
+@@ -471,11 +477,8 @@ bool mango_scene_output_commit(struct wlr_scene_output *scene_output,
+ 	if (!wlr_scene_output_build_state(scene_output, state, &opts))
+ 		return false;
+ 
+-	if (frame_allow_tearing) {
+-		state->tearing_page_flip = true;
+-	} else {
+-		state->tearing_page_flip = false;
+-	}
++	state->tearing_page_flip = mango_saturation_allow_tearing(
++		frame_allow_tearing, state->committed & WLR_OUTPUT_STATE_CTM);
+ 
+ 	// test whether tearing is supported
+ 	if (state->tearing_page_flip == true) {
+diff --git a/tests/saturation.c b/tests/saturation.c
+index 359189a0..4ec17503 100644
+--- a/tests/saturation.c
++++ b/tests/saturation.c
+@@ -7,6 +7,9 @@ static void near(double actual, double expected) {
+ }
+ 
+ int main(void) {
++	assert(!mango_saturation_allow_tearing(true, true));
++	assert(mango_saturation_allow_tearing(true, false));
++	assert(!mango_saturation_allow_tearing(false, false));
+ 	float value = 1;
+ 	assert(mango_parse_saturation("0.0", &value) && value == 0);
+ 	assert(mango_parse_saturation("1.0", &value) && value == 1);

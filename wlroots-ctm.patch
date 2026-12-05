@@ -1,0 +1,628 @@
+diff --git a/backend/drm/atomic.c b/backend/drm/atomic.c
+index faa535d..cf1eaa4 100644
+--- a/backend/drm/atomic.c
++++ b/backend/drm/atomic.c
+@@ -1,11 +1,13 @@
+ #include <drm_fourcc.h>
+ #include <stdlib.h>
+ #include <stdio.h>
++#include <string.h>
+ #include <unistd.h>
+ #include <wlr/render/drm_syncobj.h>
+ #include <wlr/util/box.h>
+ #include <wlr/util/log.h>
+ #include <xf86drmMode.h>
++#include "backend/drm/ctm.h"
+ #include "backend/drm/drm.h"
+ #include "backend/drm/fb.h"
+ #include "backend/drm/iface.h"
+@@ -400,6 +402,32 @@ bool drm_atomic_connector_prepare(struct wlr_drm_connector_state *state, bool mo
+ 	state->vrr_enabled = vrr_enabled;
+ 	state->colorspace = colorspace;
+ 	state->hdr_output_metadata = hdr_output_metadata;
++
++	bool ctm_requested = state->base->committed & WLR_OUTPUT_STATE_CTM;
++	bool ctm_enabled = ctm_requested ?
++		state->base->ctm_enabled : output->ctm_enabled;
++	const uint64_t *ctm_matrix = ctm_requested ?
++		state->base->ctm : output->ctm;
++	struct drm_ctm_plan ctm_plan = drm_ctm_plan(state->active, ctm_requested,
++		modeset,
++		ctm_enabled, ctm_matrix, crtc->ctm_blob, crtc->ctm_matrix);
++	state->ctm_blob = ctm_plan.blob;
++	state->ctm_update = crtc->props.ctm != 0 && ctm_plan.update;
++	if (state->active && ctm_enabled) {
++		if (crtc->props.ctm == 0 && ctm_requested) {
++			wlr_drm_conn_log(conn, WLR_DEBUG, "CRTC does not support CTM");
++			return false;
++		}
++		if (crtc->props.ctm != 0 && ctm_plan.create_blob) {
++			struct drm_color_ctm ctm;
++			memcpy(ctm.matrix, ctm_matrix, sizeof(ctm.matrix));
++			if (drmModeCreatePropertyBlob(drm->fd, &ctm, sizeof(ctm),
++					&state->ctm_blob) != 0) {
++				wlr_log_errno(WLR_ERROR, "Unable to create CTM property blob");
++				return false;
++			}
++		}
++	}
+ 	return true;
+ }
+ 
+@@ -414,6 +442,16 @@ void drm_atomic_connector_apply_commit(struct wlr_drm_connector_state *state) {
+ 	crtc->own_mode_id = true;
+ 	commit_blob(drm, &crtc->mode_id, state->mode_id);
+ 	commit_blob(drm, &crtc->gamma_lut, state->gamma_lut);
++	if (state->ctm_update) {
++		if (state->ctm_blob != crtc->ctm_blob) {
++			destroy_blob(drm, drm_ctm_commit_blob(&crtc->ctm_blob, state->ctm_blob));
++			if (crtc->ctm_blob != 0) {
++				const uint64_t *matrix = state->base->committed & WLR_OUTPUT_STATE_CTM ?
++					state->base->ctm : conn->output.ctm;
++				memcpy(crtc->ctm_matrix, matrix, sizeof(crtc->ctm_matrix));
++			}
++		}
++	}
+ 	commit_blob(drm, &conn->hdr_output_metadata, state->hdr_output_metadata);
+ 
+ 	conn->output.adaptive_sync_status = state->vrr_enabled ?
+@@ -434,6 +472,7 @@ void drm_atomic_connector_rollback_commit(struct wlr_drm_connector_state *state)
+ 
+ 	rollback_blob(drm, &crtc->mode_id, state->mode_id);
+ 	rollback_blob(drm, &crtc->gamma_lut, state->gamma_lut);
++	destroy_blob(drm, drm_ctm_rollback_blob(crtc->ctm_blob, state->ctm_blob));
+ 	rollback_blob(drm, &conn->hdr_output_metadata, state->hdr_output_metadata);
+ 
+ 	destroy_blob(drm, state->fb_damage_clips);
+@@ -518,6 +557,9 @@ static void atomic_connector_add(struct atomic *atom,
+ 	}
+ 	atomic_add(atom, crtc->id, crtc->props.mode_id, state->mode_id);
+ 	atomic_add(atom, crtc->id, crtc->props.active, active);
++	if (state->ctm_update && crtc->props.ctm != 0) {
++		atomic_add(atom, crtc->id, crtc->props.ctm, state->ctm_blob);
++	}
+ 	if (active) {
+ 		if (crtc->props.gamma_lut != 0) {
+ 			atomic_add(atom, crtc->id, crtc->props.gamma_lut, state->gamma_lut);
+diff --git a/backend/drm/backend.c b/backend/drm/backend.c
+index 5a545b1..23d8588 100644
+--- a/backend/drm/backend.c
++++ b/backend/drm/backend.c
+@@ -26,12 +26,44 @@ static bool backend_start(struct wlr_backend *backend) {
+ 	return true;
+ }
+ 
++static void clear_owned_ctms(struct wlr_drm_backend *drm) {
++	if (drm->iface == NULL || drm->iface == &legacy_iface ||
++			drm->crtcs == NULL ||
++			drm->session == NULL || !drm->session->active ||
++			drmIsMaster(drm->fd) != 1) {
++		return;
++	}
++
++	for (size_t i = 0; i < drm->num_crtcs; i++) {
++		struct wlr_drm_crtc *crtc = &drm->crtcs[i];
++		if (crtc->ctm_blob == 0 || crtc->props.ctm == 0) {
++			continue;
++		}
++		uint64_t current;
++		if (!get_drm_prop(drm->fd, crtc->id, crtc->props.ctm, &current) ||
++				current != crtc->ctm_blob) {
++			continue; // don't overwrite another master's or output's CTM
++		}
++		drmModeAtomicReq *req = drmModeAtomicAlloc();
++		if (req == NULL) {
++			continue;
++		}
++		bool ok = drmModeAtomicAddProperty(req, crtc->id, crtc->props.ctm, 0) >= 0 &&
++			drmModeAtomicCommit(drm->fd, req, 0, NULL) == 0;
++		if (!ok) {
++			wlr_log_errno(WLR_ERROR, "Failed to clear owned CRTC CTM on shutdown");
++		}
++		drmModeAtomicFree(req);
++	}
++}
++
+ static void backend_destroy(struct wlr_backend *backend) {
+ 	if (!backend) {
+ 		return;
+ 	}
+ 
+ 	struct wlr_drm_backend *drm = get_drm_backend_from_backend(backend);
++	clear_owned_ctms(drm);
+ 
+ 	struct wlr_drm_connector *conn, *next;
+ 	wl_list_for_each_safe(conn, next, &drm->connectors, link) {
+diff --git a/backend/drm/drm.c b/backend/drm/drm.c
+index bd29872..e2890c8 100644
+--- a/backend/drm/drm.c
++++ b/backend/drm/drm.c
+@@ -20,6 +20,7 @@
+ #include <wlr/util/transform.h>
+ #include <xf86drm.h>
+ #include <xf86drmMode.h>
++#include "backend/drm/ctm.h"
+ #include "backend/drm/drm.h"
+ #include "backend/drm/fb.h"
+ #include "backend/drm/iface.h"
+@@ -43,6 +44,7 @@ static const uint32_t COMMIT_OUTPUT_STATE =
+ 	WLR_OUTPUT_STATE_WAIT_TIMELINE |
+ 	WLR_OUTPUT_STATE_SIGNAL_TIMELINE |
+ 	WLR_OUTPUT_STATE_COLOR_TRANSFORM |
++	WLR_OUTPUT_STATE_CTM |
+ 	WLR_OUTPUT_STATE_IMAGE_DESCRIPTION;
+ 
+ static const uint32_t SUPPORTED_OUTPUT_STATE =
+@@ -356,6 +358,8 @@ bool init_drm_resources(struct wlr_drm_backend *drm) {
+ 
+ error_crtcs:
+ 	free(drm->crtcs);
++	drm->crtcs = NULL;
++	drm->num_crtcs = 0;
+ error_res:
+ 	drmModeFreeResources(res);
+ 	return false;
+@@ -400,6 +404,9 @@ void finish_drm_resources(struct wlr_drm_backend *drm) {
+ 		if (crtc->gamma_lut) {
+ 			drmModeDestroyPropertyBlob(drm->fd, crtc->gamma_lut);
+ 		}
++		if (crtc->ctm_blob) {
++			drmModeDestroyPropertyBlob(drm->fd, crtc->ctm_blob);
++		}
+ 	}
+ 
+ 	free(drm->crtcs);
+@@ -886,6 +893,14 @@ static bool drm_connector_prepare(struct wlr_drm_connector_state *conn_state, bo
+ 		return false;
+ 	}
+ 
++	if (!drm_ctm_request_supported(state->committed & WLR_OUTPUT_STATE_CTM,
++			state->ctm_enabled, conn->crtc != NULL,
++			conn->backend->iface != &legacy_iface,
++			conn->crtc != NULL && conn->crtc->props.ctm != 0)) {
++		wlr_drm_conn_log(conn, WLR_DEBUG, "Hardware CRTC CTM is unavailable");
++		return false;
++	}
++
+ 	if ((state->committed & WLR_OUTPUT_STATE_IMAGE_DESCRIPTION) &&
+ 			conn->backend->iface != &atomic_iface) {
+ 		wlr_log(WLR_DEBUG, "Image descriptions are only supported by the atomic interface");
+diff --git a/backend/drm/libliftoff.c b/backend/drm/libliftoff.c
+index 333beac..a722d78 100644
+--- a/backend/drm/libliftoff.c
++++ b/backend/drm/libliftoff.c
+@@ -324,6 +324,9 @@ static bool add_connector(drmModeAtomicReq *req,
+ 	ok = ok &&
+ 		add_prop(req, crtc->id, crtc->props.mode_id, state->mode_id) &&
+ 		add_prop(req, crtc->id, crtc->props.active, active);
++	if (state->ctm_update && crtc->props.ctm != 0) {
++		ok = ok && add_prop(req, crtc->id, crtc->props.ctm, state->ctm_blob);
++	}
+ 	if (active) {
+ 		if (crtc->props.gamma_lut != 0) {
+ 			ok = ok && add_prop(req, crtc->id, crtc->props.gamma_lut, state->gamma_lut);
+diff --git a/backend/drm/properties.c b/backend/drm/properties.c
+index 3140239..520579c 100644
+--- a/backend/drm/properties.c
++++ b/backend/drm/properties.c
+@@ -40,6 +40,7 @@ static const struct prop_info connector_info[] = {
+ static const struct prop_info crtc_info[] = {
+ #define INDEX(name) (offsetof(struct wlr_drm_crtc_props, name) / sizeof(uint32_t))
+ 	{ "ACTIVE", INDEX(active) },
++	{ "CTM", INDEX(ctm) },
+ 	{ "GAMMA_LUT", INDEX(gamma_lut) },
+ 	{ "GAMMA_LUT_SIZE", INDEX(gamma_lut_size) },
+ 	{ "MODE_ID", INDEX(mode_id) },
+diff --git a/include/backend/drm/ctm.h b/include/backend/drm/ctm.h
+new file mode 100644
+index 0000000..86e39e2
+--- /dev/null
++++ b/include/backend/drm/ctm.h
+@@ -0,0 +1,54 @@
++#ifndef BACKEND_DRM_CTM_H
++#define BACKEND_DRM_CTM_H
++
++#include <stdbool.h>
++#include <stdint.h>
++#include <string.h>
++
++struct drm_ctm_plan {
++	bool update;
++	bool create_blob;
++	uint32_t blob;
++};
++
++// A neutral request must always be able to clear desired output state,
++// even when the new CRTC (or legacy interface) cannot accept a CTM.
++static inline bool drm_ctm_request_supported(bool requested, bool enabled,
++		bool assigned, bool atomic, bool has_property) {
++	return !requested || !enabled || (assigned && atomic && has_property);
++}
++
++// Compute the KMS update without changing the committed CRTC state.
++static inline struct drm_ctm_plan drm_ctm_plan(bool active, bool requested,
++		bool modeset,
++		bool enabled, const uint64_t matrix[9], uint32_t current_blob,
++		const uint64_t current_matrix[9]) {
++	bool set = active && enabled;
++	bool reuse = set && current_blob != 0 &&
++		memcmp(matrix, current_matrix, 9 * sizeof(uint64_t)) == 0;
++	return (struct drm_ctm_plan){
++		// A CRTC can retain our blob after a failed disable/reassignment.
++		// Don't write the unchanged property on ordinary page flips.
++		.update = (requested && active && !set) ||
++			(set && (!reuse || modeset)) ||
++			(current_blob != 0 && (!active || !set)),
++		.create_blob = set && !reuse,
++		.blob = reuse ? current_blob : 0,
++	};
++}
++
++// Return the blob to release. A zero return value means no owned blob changed.
++static inline uint32_t drm_ctm_commit_blob(uint32_t *current, uint32_t next) {
++	if (*current == next) {
++		return 0;
++	}
++	uint32_t old = *current;
++	*current = next;
++	return old;
++}
++
++static inline uint32_t drm_ctm_rollback_blob(uint32_t current, uint32_t next) {
++	return current == next ? 0 : next;
++}
++
++#endif
+diff --git a/include/backend/drm/drm.h b/include/backend/drm/drm.h
+index a8c5e07..bce5e27 100644
+--- a/include/backend/drm/drm.h
++++ b/include/backend/drm/drm.h
+@@ -78,6 +78,8 @@ struct wlr_drm_crtc {
+ 	bool own_mode_id;
+ 	uint32_t mode_id;
+ 	uint32_t gamma_lut;
++	uint32_t ctm_blob; // owned by this backend, zero is neutral/unowned
++	uint64_t ctm_matrix[9];
+ 
+ 	// Legacy only
+ 	int legacy_gamma_size;
+@@ -159,6 +161,8 @@ struct wlr_drm_connector_state {
+ 	// used by atomic
+ 	uint32_t mode_id;
+ 	uint32_t gamma_lut;
++	uint32_t ctm_blob;
++	bool ctm_update;
+ 	uint32_t fb_damage_clips;
+ 	int primary_in_fence_fd;
+ 	bool vrr_enabled;
+diff --git a/include/backend/drm/properties.h b/include/backend/drm/properties.h
+index c02d655..911a7ba 100644
+--- a/include/backend/drm/properties.h
++++ b/include/backend/drm/properties.h
+@@ -35,6 +35,7 @@ struct wlr_drm_crtc_props {
+ 	uint32_t vrr_enabled;
+ 	uint32_t gamma_lut;
+ 	uint32_t gamma_lut_size;
++	uint32_t ctm;
+ 
+ 	// atomic-modesetting only
+ 
+diff --git a/include/wlr/types/wlr_output.h b/include/wlr/types/wlr_output.h
+index 4485b36..be75a17 100644
+--- a/include/wlr/types/wlr_output.h
++++ b/include/wlr/types/wlr_output.h
+@@ -77,6 +77,7 @@ enum wlr_output_state_field {
+ 	WLR_OUTPUT_STATE_SIGNAL_TIMELINE = 1 << 11,
+ 	WLR_OUTPUT_STATE_COLOR_TRANSFORM = 1 << 12,
+ 	WLR_OUTPUT_STATE_IMAGE_DESCRIPTION = 1 << 13,
++	WLR_OUTPUT_STATE_CTM = 1 << 14,
+ };
+ 
+ enum wlr_output_state_mode_type {
+@@ -160,6 +161,12 @@ struct wlr_output_state {
+ 	struct wlr_color_transform *color_transform;
+ 
+ 	struct wlr_output_image_description *image_description;
++
++	// Hardware CRTC CTM, independent of the renderer/ICC and gamma LUT.
++	// Only meaningful when WLR_OUTPUT_STATE_CTM is committed. A false
++	// ctm_enabled requests an explicit neutral (zero-blob) reset.
++	bool ctm_enabled;
++	uint64_t ctm[9]; // DRM S31.32 sign-magnitude coefficients
+ };
+ 
+ struct wlr_output_impl;
+@@ -271,6 +278,8 @@ struct wlr_output {
+ 		struct wlr_output_image_description image_description_value;
+ 		struct wlr_color_transform *color_transform;
+ 		struct wlr_color_primaries default_primaries_value;
++		bool ctm_enabled;
++		uint64_t ctm[9];
+ 	} WLR_PRIVATE;
+ };
+ 
+@@ -619,6 +628,17 @@ void wlr_output_state_set_signal_timeline(struct wlr_output_state *state,
+ void wlr_output_state_set_color_transform(struct wlr_output_state *state,
+ 	struct wlr_color_transform *tr);
+ 
++/**
++ * Set the hardware CRTC 3x3 color transformation matrix. Independent of
++ * output color transforms and gamma LUTs. Pass NULL to explicitly reset the
++ * CTM to neutral. A non-NULL matrix must contain 9 row-major coefficients.
++ * Returns false for non-finite or unrepresentable coefficients
++ * (leaving the state unchanged). Only supported by atomic DRM outputs with
++ * a CRTC CTM property; unsupported backends reject the commit.
++ */
++bool wlr_output_state_set_ctm(struct wlr_output_state *state,
++	const double *matrix);
++
+ /**
+  * Set the colorimetry image description.
+  */
+diff --git a/meson.build b/meson.build
+index 41ce1ea..0f9deaf 100644
+--- a/meson.build
++++ b/meson.build
+@@ -171,6 +171,15 @@ wlroots = declare_dependency(
+ 
+ meson.override_dependency(versioned_name, wlroots)
+ 
++if get_option('ctm-tests')
++	ctm_state_test = executable('ctm-state-test', 'tests/ctm-state.c',
++		dependencies: wlroots)
++	test('ctm-state', ctm_state_test)
++	ctm_blobs_test = executable('ctm-blobs-test', 'tests/ctm-blobs.c',
++		include_directories: wlr_inc)
++	test('ctm-blobs', ctm_blobs_test)
++endif
++
+ summary(features + internal_features, bool_yn: true)
+ 
+ if get_option('examples')
+diff --git a/meson.options b/meson.options
+index 5863764..40d4e57 100644
+--- a/meson.options
++++ b/meson.options
+@@ -9,3 +9,4 @@ option('allocators', type: 'array', choices: ['auto', 'gbm', 'udmabuf'], value:
+ option('session', type: 'feature', value: 'auto', description: 'Enable session support')
+ option('color-management', type: 'feature', value: 'auto', description: 'Enable support for color management')
+ option('libliftoff', type: 'feature', value: 'auto', description: 'Enable support for libliftoff')
++option('ctm-tests', type: 'boolean', value: false, description: 'Build offline CTM state tests')
+diff --git a/tests/ctm-blobs.c b/tests/ctm-blobs.c
+new file mode 100644
+index 0000000..855beff
+--- /dev/null
++++ b/tests/ctm-blobs.c
+@@ -0,0 +1,68 @@
++#include <assert.h>
++#include <stdint.h>
++#include "backend/drm/ctm.h"
++
++int main(void) {
++	const uint64_t first[9] = { UINT64_C(1) << 32 };
++	const uint64_t second[9] = { UINT64_C(2) << 32 };
++	uint32_t committed = 0;
++	uint64_t committed_matrix[9] = {0};
++	assert(!drm_ctm_request_supported(true, true, true, true, false));
++	assert(!drm_ctm_request_supported(true, true, false, true, true));
++	assert(!drm_ctm_request_supported(true, true, true, false, true));
++	assert(drm_ctm_request_supported(true, false, true, true, false));
++	assert(drm_ctm_request_supported(true, false, false, false, false));
++	assert(drm_ctm_request_supported(false, true, true, true, false));
++	assert(drm_ctm_request_supported(true, true, true, true, true));
++
++	// An unspecified active update must not clear or take ownership.
++	struct drm_ctm_plan plan = drm_ctm_plan(true, false, false, false,
++		first, committed, committed_matrix);
++	assert(!plan.update && !plan.create_blob && plan.blob == 0);
++
++	plan = drm_ctm_plan(true, true, false, true, first, committed, committed_matrix);
++	assert(plan.update && plan.create_blob && plan.blob == 0);
++	uint32_t pending = 21; // pretend the new blob was created
++	assert(drm_ctm_rollback_blob(committed, pending) == 21);
++	assert(committed == 0 && committed_matrix[0] == 0); // TEST_ONLY / failure
++	assert(drm_ctm_commit_blob(&committed, pending) == 0);
++	committed_matrix[0] = first[0];
++	assert(committed == 21);
++
++	plan = drm_ctm_plan(true, true, false, true, first, committed, committed_matrix);
++	assert(!plan.update && !plan.create_blob && plan.blob == committed);
++	assert(drm_ctm_rollback_blob(committed, plan.blob) == 0);
++	assert(drm_ctm_commit_blob(&committed, plan.blob) == 0);
++	assert(committed == 21); // unchanged matrix reuses the original blob
++	plan = drm_ctm_plan(true, false, false, true, first, committed, committed_matrix);
++	assert(!plan.update && !plan.create_blob && plan.blob == 21); // page flip
++	plan = drm_ctm_plan(true, false, true, true, first, committed, committed_matrix);
++	assert(plan.update && !plan.create_blob && plan.blob == 21); // modeset
++
++	plan = drm_ctm_plan(true, true, false, true, second, committed, committed_matrix);
++	assert(plan.update && plan.create_blob && plan.blob == 0);
++	pending = 22;
++	assert(drm_ctm_rollback_blob(committed, pending) == 22);
++	assert(committed == 21 && committed_matrix[0] == first[0]);
++	assert(drm_ctm_commit_blob(&committed, pending) == 21);
++	committed_matrix[0] = second[0];
++	assert(committed == 22);
++
++	plan = drm_ctm_plan(true, false, false, false, first, committed, committed_matrix);
++	assert(plan.update && !plan.create_blob && plan.blob == 0);
++	assert(committed == 22); // stale owned CRTC blob must be cleared on reassignment
++	plan = drm_ctm_plan(true, true, false, false, first, committed, committed_matrix);
++	assert(plan.update && !plan.create_blob && plan.blob == 0);
++	assert(drm_ctm_rollback_blob(committed, plan.blob) == 0);
++	assert(committed == 22); // TEST_ONLY clear doesn't change ownership
++	assert(drm_ctm_commit_blob(&committed, plan.blob) == 22);
++	assert(committed == 0); // explicit neutral clear releases owned blob
++
++	committed = 23;
++	plan = drm_ctm_plan(false, false, false, true, first, committed, committed_matrix);
++	assert(plan.update && !plan.create_blob && plan.blob == 0);
++	assert(drm_ctm_commit_blob(&committed, plan.blob) == 23);
++	plan = drm_ctm_plan(true, false, false, true, first, committed, committed_matrix);
++	assert(plan.update && plan.create_blob); // enable restores desired CTM
++	return 0;
++}
+diff --git a/tests/ctm-state.c b/tests/ctm-state.c
+new file mode 100644
+index 0000000..5fb8862
+--- /dev/null
++++ b/tests/ctm-state.c
+@@ -0,0 +1,64 @@
++#include <assert.h>
++#include <math.h>
++#include <stdint.h>
++#include <wlr/backend.h>
++#include <wlr/types/wlr_output.h>
++
++int main(void) {
++	struct wlr_output_state state, copy;
++	wlr_output_state_init(&state);
++	wlr_output_state_init(&copy);
++	assert(!(state.committed & WLR_OUTPUT_STATE_CTM));
++
++	const double matrix[9] = {
++		1.5, -0.5, 0,
++		-0.25, 1.0, 0,
++		0, 0, 1.0,
++	};
++	assert(wlr_output_state_set_ctm(&state, matrix));
++	assert(state.committed & WLR_OUTPUT_STATE_CTM);
++	assert(!(state.committed & WLR_OUTPUT_STATE_COLOR_TRANSFORM));
++	assert(state.ctm_enabled);
++	assert(state.ctm[0] == UINT64_C(0x0000000180000000));
++	assert(state.ctm[1] == UINT64_C(0x8000000080000000));
++	assert(state.ctm[3] == UINT64_C(0x8000000040000000));
++	assert(state.ctm[4] == UINT64_C(0x0000000100000000));
++	assert(state.ctm[2] == 0);
++	assert(wlr_output_state_copy(&copy, &state));
++	assert(copy.ctm_enabled && copy.ctm[1] == state.ctm[1]);
++
++	// Unsupported, non-DRM backends must not silently accept hardware CTM.
++	struct wlr_backend backend = {0};
++	struct wlr_output output = {
++		.backend = &backend,
++		.enabled = true,
++		.name = "ctm-test",
++	};
++	assert(!wlr_output_test_state(&output, &state));
++	assert(!wlr_output_commit_state(&output, &state));
++	assert(!output.ctm_enabled && output.commit_seq == 0);
++
++	wlr_output_state_set_color_transform(&state, NULL);
++	assert(state.committed & WLR_OUTPUT_STATE_COLOR_TRANSFORM);
++	assert(state.committed & WLR_OUTPUT_STATE_CTM);
++	assert(state.ctm_enabled && state.ctm[0] == UINT64_C(0x0000000180000000));
++
++	double bad[9] = {0};
++	bad[0] = NAN;
++	assert(!wlr_output_state_set_ctm(&state, bad));
++	assert(state.ctm_enabled && state.ctm[0] == UINT64_C(0x0000000180000000));
++	bad[0] = INFINITY;
++	assert(!wlr_output_state_set_ctm(&state, bad));
++	bad[0] = 2147483648.0;
++	assert(!wlr_output_state_set_ctm(&state, bad));
++
++	assert(wlr_output_state_set_ctm(&state, NULL));
++	assert(state.committed & WLR_OUTPUT_STATE_CTM);
++	assert(!state.ctm_enabled);
++	for (size_t i = 0; i < 9; i++) {
++		assert(state.ctm[i] == 0);
++	}
++	wlr_output_state_finish(&copy);
++	wlr_output_state_finish(&state);
++	return 0;
++}
+diff --git a/types/output/output.c b/types/output/output.c
+index 3715950..f963923 100644
+--- a/types/output/output.c
++++ b/types/output/output.c
+@@ -1,7 +1,10 @@
+ #include <assert.h>
+ #include <drm_fourcc.h>
+ #include <stdlib.h>
++#include <string.h>
+ #include <wlr/backend.h>
++#include <wlr/backend/drm.h>
++#include <wlr/config.h>
+ #include <wlr/interfaces/wlr_output.h>
+ #include <wlr/render/allocator.h>
+ #include <wlr/render/swapchain.h>
+@@ -256,6 +259,11 @@ static void output_apply_state(struct wlr_output *output,
+ 		}
+ 	}
+ 
++	if (state->committed & WLR_OUTPUT_STATE_CTM) {
++		output->ctm_enabled = state->ctm_enabled;
++		memcpy(output->ctm, state->ctm, sizeof(output->ctm));
++	}
++
+ 	bool geometry_updated = state->committed &
+ 		(WLR_OUTPUT_STATE_MODE | WLR_OUTPUT_STATE_TRANSFORM |
+ 		WLR_OUTPUT_STATE_SUBPIXEL);
+@@ -585,6 +593,17 @@ static uint32_t output_compare_state(struct wlr_output *output,
+ 
+ static bool output_basic_test(struct wlr_output *output,
+ 		const struct wlr_output_state *state) {
++	if (state->committed & WLR_OUTPUT_STATE_CTM) {
++#if WLR_HAS_DRM_BACKEND
++		if (!wlr_backend_is_drm(output->backend)) {
++			wlr_log(WLR_DEBUG, "Hardware CTM requires a DRM output");
++			return false;
++		}
++#else
++		wlr_log(WLR_DEBUG, "Hardware CTM requires a DRM output");
++		return false;
++#endif
++	}
+ 	if (state->committed & WLR_OUTPUT_STATE_BUFFER) {
+ 		struct wlr_fbox src_box;
+ 		output_state_get_buffer_src_box(state, &src_box);
+@@ -672,6 +691,7 @@ static bool output_basic_test(struct wlr_output *output,
+ 		{ WLR_OUTPUT_STATE_RENDER_FORMAT, "render format" },
+ 		{ WLR_OUTPUT_STATE_SUBPIXEL, "subpixel" },
+ 		{ WLR_OUTPUT_STATE_COLOR_TRANSFORM, "color transform" },
++		{ WLR_OUTPUT_STATE_CTM, "CTM" },
+ 		{ WLR_OUTPUT_STATE_IMAGE_DESCRIPTION, "image description" },
+ 	};
+ 	if (!enabled) {
+diff --git a/types/output/state.c b/types/output/state.c
+index f2c655e..d755f78 100644
+--- a/types/output/state.c
++++ b/types/output/state.c
+@@ -1,5 +1,6 @@
+ #include <stdlib.h>
+ #include <string.h>
++#include <math.h>
+ #include <wlr/render/drm_syncobj.h>
+ #include <wlr/render/color.h>
+ #include <wlr/util/log.h>
+@@ -124,6 +125,29 @@ void wlr_output_state_set_color_transform(struct wlr_output_state *state,
+ 	}
+ }
+ 
++bool wlr_output_state_set_ctm(struct wlr_output_state *state,
++		const double *matrix) {
++	uint64_t encoded[9] = {0};
++	if (matrix != NULL) {
++		for (size_t i = 0; i < 9; i++) {
++			double magnitude = fabs(matrix[i]);
++			// A sign bit and 31 integer bits, with 32 fractional bits.
++			if (!isfinite(magnitude) || magnitude >= 2147483648.0) {
++				return false;
++			}
++			uint64_t fixed = (uint64_t)roundl((long double)magnitude * 4294967296.0L);
++			if (fixed > UINT64_MAX >> 1) {
++				return false;
++			}
++			encoded[i] = fixed | (signbit(matrix[i]) && fixed != 0 ? UINT64_C(1) << 63 : 0);
++		}
++	}
++	state->committed |= WLR_OUTPUT_STATE_CTM;
++	state->ctm_enabled = matrix != NULL;
++	memcpy(state->ctm, encoded, sizeof(encoded));
++	return true;
++}
++
+ bool wlr_output_state_set_image_description(struct wlr_output_state *state,
+ 		const struct wlr_output_image_description *image_desc) {
+ 	struct wlr_output_image_description *copy = NULL;

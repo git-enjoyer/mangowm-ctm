@@ -1,0 +1,20 @@
+# Keep the publication history source-only. Upstream archives are fetched by makepkg.
+*.tar.gz
+*.pkg.tar.*
+*.log
+*.pidstat
+*.so
+*.o
+*.pyc
+*.swp
+*~
+src/
+pkg/
+build/
+build-*/
+*.cache/
+.SRCINFO
+.BUILDINFO
+.MTREE
+*.sig
+__pycache__/

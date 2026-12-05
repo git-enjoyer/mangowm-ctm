@@ -1,0 +1,9 @@
+diff --git a/meson.build b/meson.build
+--- a/meson.build
++++ b/meson.build
+@@ -136,6 +136,7 @@ executable('mango',
+   install : true,
+   c_args : c_args,
+   link_args : link_args,
++  install_rpath : '$ORIGIN',
+ )

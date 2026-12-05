@@ -1,0 +1,9 @@
+diff --git a/meson.build b/meson.build
+--- a/meson.build
++++ b/meson.build
+@@ -184,6 +184,7 @@ lib_scenefx = library(
+ 	dependencies: scenefx_deps,
+ 	include_directories:  [ scenefx_inc ],
+ 	install: true,
++	install_rpath: '$ORIGIN',
+ )

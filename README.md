@@ -1,0 +1,45 @@
+# MangoCTM
+
+MangoCTM is an independent Arch Linux package for [MangoWM](https://github.com/mangowm/mango) with per-monitor hardware saturation. It builds a private, ABI-matched [wlroots](https://gitlab.freedesktop.org/wlroots/wlroots) and [SceneFX](https://github.com/wlrfx/scenefx) stack; it does not replace the system compositor, libraries or default configuration. This project is not endorsed by those upstream projects.
+
+## How it works
+
+`monitor_rule` accepts `saturation:0.0`–`2.0` (1.0 is neutral). MangoWM computes a Rec.709 luminance-based 3×3 saturation matrix; the patched wlroots DRM backend sends it to the atomic KMS CRTC **CTM** property. Neutral removes the CTM blob. This is display hardware color processing, not a per-frame pixel shader. Gamma LUTs remain available for Night Light. A display needs an atomic DRM backend and a CRTC with CTM support; unsupported/non-DRM outputs do not gain saturation. The launcher checks that both private libraries resolve from the package directory before running MangoWM.
+
+## Tested scope and performance
+
+The **0.19.9-1 package** was tested on a Lenovo G580 with Intel HD Graphics 4000 (Ivy Bridge, i915), internal 1366×768 60 Hz display, Arch Linux, MangoWM 0.19.9, wlroots 0.20.2 and SceneFX 0.5. Physical readback and visual checks covered grayscale, neutral and 1.5 saturation, Noctalia Night Light, VT returns, a brief monitor toggle and normal exit. The installed 0.19.9-1 package has also been used daily. These are specific observations, not a compatibility guarantee.
+
+An **earlier MangoWM 0.19.0 checkpoint**, not the packaged 0.19.9-1 release, was measured with three 40-second `pidstat` samples per setting during the same 640×360/24 fps software-decoded `mpv --vo=wlshm` workload: compositor CPU mean **6.34%** at 1.0 vs **6.20%** at 1.5 (percentage of one CPU); RSS ranges **81,300–81,396 KiB** vs **80,856–81,076 KiB**. The difference is within observed variation. GPU use and 0.19.9-1 performance were not measured; no zero-overhead or speedup claim is made.
+
+## Build, use and removal
+
+On Arch Linux x86_64, install the `PKGBUILD` dependencies and use `makepkg` **without `-s`** to avoid automatic dependency installation. Upstream sources are pinned to immutable commits in `PKGBUILD` and checked by SHA-256; hashes do not constitute upstream signature verification. The build downloads source archives; none are checked into this repository.
+
+```sh
+makepkg --verifysource
+makepkg --check             # forces the packaged CTM and saturation regression tests
+# Inspect the archive before installation; installing changes the local package database.
+sudo pacman -U ./mangowm-ctm-0.19.9-1-x86_64.pkg.tar.zst
+mango-ctm --check-private-libs
+```
+
+Use a **separate** MangoWM configuration and choose the matching output name:
+
+```ini
+monitor_rule=name:^LVDS-1$,scale:1,saturation:1.5
+```
+
+Check it offline with `mango-ctm -c /path/to/your/config.conf -p`, then, from a suitable graphical session/VT, launch `mango-ctm -c /path/to/your/config.conf`. Do not launch a second compositor on the active seat. Other MangoWM options and `mmsg` remain provided by the normal MangoWM installation. To remove the package, first exit its session normally and make sure no session selector still points to `mango-ctm`, then run `sudo pacman -R mangowm-ctm`. Package removal does not reset display hardware state or edit your configuration.
+
+Noctalia can run as usual alongside MangoCTM; its Night Light gamma LUT was observed working at the same time as the vivid CTM. Noctalia Greeter can select a separate MangoCTM session entry, but this repository does **not** install or configure a greeter, a desktop entry, Noctalia settings or a daily config. The earlier greeter preselection was configured locally but its login path was not exercised in the documented deployment test.
+
+## Limitations
+
+The historical intermittent DRM atomic `EBUSY` failure is unresolved; the failed request's CTM membership was not traced. Pause-time CRTC-disable diagnostics also occurred with unpatched MangoWM. An active Noctalia Night Light gamma LUT can persist after normal exit; this was reproduced with stock MangoWM and must not be mistaken for a neutral hardware state. Support for other GPUs, outputs, kernels or rolling-release dependency versions has not been established. If the private ABI or system dependencies change, rebuild and recheck the complete stack. The separate **0.19.9-2 maintenance candidate** is not included in this release branch and has not had graphical-session acceptance testing.
+
+## Source, tests and licenses
+
+Pinned source commits: MangoWM `7489df105e834e80b5a58d3bb90b86ac39d0236d`, wlroots `d783533489e1f75d6886c2ab5c5960090ef268f8`, SceneFX `37ccd723bef49e6891156ffafce8f549f01446cc`. The packaging patches add CTM and saturation behavior; regression tests for CTM state/blob lifecycle and saturation are added by those patches and run by `PKGBUILD`'s `check()`. `scrub-unused-rpath.py` operates only on staged, stripped build output.
+
+MangoWM is GPL-3.0-or-later; wlroots and SceneFX are MIT-licensed. Their upstream license texts are preserved in `licenses/` and installed under `/usr/share/licenses/mangowm-ctm/`. Upstream archives retain their original file-level copyright notices. This independent modification does not relicense upstream code. Implementation and documentation were AI-assisted; hardware operation, observations and acceptance testing were led by a human.
