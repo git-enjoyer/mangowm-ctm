@@ -1,0 +1,138 @@
+diff --git a/include/backend/drm/ctm.h b/include/backend/drm/ctm.h
+--- a/include/backend/drm/ctm.h
++++ b/include/backend/drm/ctm.h
+@@ -2,5 +2,6 @@
+ #define BACKEND_DRM_CTM_H
+ 
++#include <errno.h>
+ #include <stdbool.h>
+ #include <stdint.h>
+ #include <string.h>
+@@ -52,4 +53,9 @@ static inline uint32_t drm_ctm_rollback_blob(uint32_t current, uint32_t next) {
+ 	return current == next ? 0 : next;
+ }
+ 
++// Bound shutdown retries: only EBUSY may resolve after a pending page flip.
++static inline bool drm_ctm_clear_retryable(unsigned attempt, int error) {
++	return attempt < 2 && error == EBUSY;
++}
++
+ #endif
+diff --git a/backend/drm/backend.c b/backend/drm/backend.c
+--- a/backend/drm/backend.c
++++ b/backend/drm/backend.c
+@@ -1,14 +1,17 @@
+ #include <assert.h>
+ #include <drm_fourcc.h>
++#include <inttypes.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <time.h>
+ #include <wayland-server-core.h>
+ #include <wlr/backend/interface.h>
+ #include <wlr/backend/session.h>
+ #include <wlr/interfaces/wlr_output.h>
+ #include <wlr/util/log.h>
+ #include <xf86drm.h>
++#include "backend/drm/ctm.h"
+ #include "backend/drm/drm.h"
+ #include "backend/drm/fb.h"
+ #include "render/drm_format_set.h"
+@@ -27,32 +30,65 @@ static bool backend_start(struct wlr_backend *backend) {
+ }
+ 
+ static void clear_owned_ctms(struct wlr_drm_backend *drm) {
+-	if (drm->iface == NULL || drm->iface == &legacy_iface ||
+-			drm->crtcs == NULL ||
+-			drm->session == NULL || !drm->session->active ||
+-			drmIsMaster(drm->fd) != 1) {
++	if (drm->iface == NULL || drm->iface == &legacy_iface || drm->crtcs == NULL) {
+ 		return;
+ 	}
+ 
+ 	for (size_t i = 0; i < drm->num_crtcs; i++) {
+ 		struct wlr_drm_crtc *crtc = &drm->crtcs[i];
+ 		if (crtc->ctm_blob == 0 || crtc->props.ctm == 0) {
+ 			continue;
+ 		}
+-		uint64_t current;
+-		if (!get_drm_prop(drm->fd, crtc->id, crtc->props.ctm, &current) ||
+-				current != crtc->ctm_blob) {
+-			continue; // don't overwrite another master's or output's CTM
+-		}
+-		drmModeAtomicReq *req = drmModeAtomicAlloc();
+-		if (req == NULL) {
+-			continue;
+-		}
+-		bool ok = drmModeAtomicAddProperty(req, crtc->id, crtc->props.ctm, 0) >= 0 &&
+-			drmModeAtomicCommit(drm->fd, req, 0, NULL) == 0;
+-		if (!ok) {
+-			wlr_log_errno(WLR_ERROR, "Failed to clear owned CRTC CTM on shutdown");
++		for (unsigned attempt = 0; attempt < 3; attempt++) {
++			if (drm->session == NULL || !drm->session->active ||
++					drmIsMaster(drm->fd) != 1) {
++				wlr_log(WLR_ERROR, "Cannot clear owned CRTC %"PRIu32
++					" CTM on shutdown: inactive session or DRM master lost; "
++					"hardware state unverified", crtc->id);
++				break;
++			}
++			uint64_t current;
++			if (!get_drm_prop(drm->fd, crtc->id, crtc->props.ctm, &current)) {
++				wlr_log(WLR_ERROR, "Cannot read CRTC %"PRIu32
++					" CTM on shutdown; hardware state unverified", crtc->id);
++				break;
++			}
++			if (current != crtc->ctm_blob) {
++				wlr_log(current == 0 ? WLR_INFO : WLR_ERROR,
++					"CRTC %"PRIu32" CTM is %"PRIu64
++					", not owned blob %"PRIu32"; not overwriting",
++					crtc->id, current, crtc->ctm_blob);
++				break;
++			}
++			drmModeAtomicReq *req = drmModeAtomicAlloc();
++			if (req == NULL) {
++				wlr_log(WLR_ERROR, "Cannot allocate CRTC %"PRIu32
++					" CTM shutdown request", crtc->id);
++				break;
++			}
++			int rc = drmModeAtomicAddProperty(req, crtc->id, crtc->props.ctm, 0);
++			if (rc >= 0) {
++				rc = drmModeAtomicCommit(drm->fd, req, 0, NULL);
++			}
++			int error = errno;
++			drmModeAtomicFree(req);
++			if (rc == 0) {
++				wlr_log(WLR_DEBUG, "Cleared owned CRTC %"PRIu32" CTM on shutdown",
++					crtc->id);
++				break;
++			}
++			if (!drm_ctm_clear_retryable(attempt, error)) {
++				wlr_log(WLR_ERROR, "CRTC %"PRIu32
++					" CTM shutdown clear failed (attempt %u/3, errno %d: %s); "
++					"hardware state unverified",
++					crtc->id, attempt + 1, error, strerror(error));
++				break;
++			}
++			wlr_log(WLR_INFO, "CRTC %"PRIu32
++				" CTM shutdown clear busy (attempt %u/3); retrying",
++				crtc->id, attempt + 1);
++			struct timespec delay = { .tv_nsec = 10000000 };
++			nanosleep(&delay, NULL);
+ 		}
+-		drmModeAtomicFree(req);
+ 	}
+ }
+diff --git a/tests/ctm-blobs.c b/tests/ctm-blobs.c
+--- a/tests/ctm-blobs.c
++++ b/tests/ctm-blobs.c
+@@ -6,4 +6,9 @@ int main(void) {
+ 	const uint64_t second[9] = { UINT64_C(2) << 32 };
+ 	uint32_t committed = 0;
+ 	uint64_t committed_matrix[9] = {0};
++	assert(drm_ctm_clear_retryable(0, EBUSY));
++	assert(drm_ctm_clear_retryable(1, EBUSY));
++	assert(!drm_ctm_clear_retryable(2, EBUSY));
++	assert(!drm_ctm_clear_retryable(0, EINVAL));
++	assert(!drm_ctm_clear_retryable(0, EACCES)); // master loss: never retry
+ 	assert(!drm_ctm_request_supported(true, true, true, true, false));

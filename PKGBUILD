@@ -2,7 +2,7 @@
 # Private wlroots/SceneFX ABI: never provide or replace the system packages.
 pkgname=mangowm-ctm
 pkgver=0.19.9
-pkgrel=1
+pkgrel=2
 pkgdesc='MangoWM with hardware CRTC saturation and a private graphics stack'
 arch=(x86_64)
 url='https://github.com/mangowm/mango'
@@ -24,8 +24,11 @@ source=(
   "scenefx-${_scene}.tar.gz::https://github.com/wlrfx/scenefx/archive/${_scene}.tar.gz"
   "mango-${_mango}.tar.gz::https://github.com/mangowm/mango/archive/${_mango}.tar.gz"
   wlroots-ctm.patch
+  wlroots-maintenance.patch
   mango-saturation.patch
   mango-tearing.patch
+  mango-maintenance.patch
+  mango-maintenance-stage.patch
   private-runpath-mango.patch
   private-runpath-scenefx.patch
   mango-ctm
@@ -36,8 +39,11 @@ sha256sums=(
   7f595ead422fa12c1aae2af65402d1cf78ac6a8726cfb5a511b208a788981e13
   1aea54c5ee5c72ea2ba0dc056bf2f21dbe23df049b53495de98ffb8038216487
   3ee1b6f700850069005cd3ce65d80e529dce7625799dc8be6cd1556ff2825a44
+  ba48e04947f92e1e8ee29860252d2dbb7a07d1786e7be68d2a34cf753768f9b3
   232c3c3a53014ca4ae47d57171f52ce4da1690989bc90adcafb8a055336be890
   e3e1506c9158a7bd83491925db7addf6e0c523fe9ac771a68563062a31b3a523
+  e5fa9189fad49c92034d612726af5e10d5ee109947f10469533714bd7d0fafcf
+  98a3da0bbc5aed8ce78700ac39df5f1b522206e7910a99444d409ff21e5b1e47
   605cfa7cd3c2914215cf93ca5be2d76279c40342458f36f0b184baff49240b74
   1d1a09454de4f3e84ded5b8f1a6753348f47000f2710a5f6848321f7094942a7
   96e3acd64eda00cdd3cb1bd0617d53c9446b135a57f4921a308ceb0a8253c7a8
@@ -47,6 +53,7 @@ sha256sums=(
 prepare() {
   cd "$srcdir/wlroots-$_wlr"
   patch -Np1 -i "$srcdir/wlroots-ctm.patch"
+  patch -Np1 -i "$srcdir/wlroots-maintenance.patch"
 
   cd "$srcdir/scenefx-$_scene"
   patch -Np1 -i "$srcdir/private-runpath-scenefx.patch"
@@ -54,6 +61,8 @@ prepare() {
   cd "$srcdir/mango-$_mango"
   patch -Np1 -i "$srcdir/mango-saturation.patch"
   patch -Np1 -i "$srcdir/mango-tearing.patch"
+  patch -Np1 -i "$srcdir/mango-maintenance.patch"
+  patch -Np1 -i "$srcdir/mango-maintenance-stage.patch"
   patch -Np1 -i "$srcdir/private-runpath-mango.patch"
 }
 

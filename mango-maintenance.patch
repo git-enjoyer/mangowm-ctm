@@ -1,0 +1,171 @@
+diff --git a/include/mango/manage/saturation.h b/include/mango/manage/saturation.h
+--- a/include/mango/manage/saturation.h
++++ b/include/mango/manage/saturation.h
+@@ -41,4 +41,13 @@ static inline bool mango_saturation_allow_tearing(bool requested, bool ctm_changing) {
+ 	return requested && !ctm_changing;
+ }
+ 
++// A failed combined commit is not evidence that CTM caused the failure.
++// Two successful plain TEST_ONLY probes bracket the failed CTM probe.
++static inline bool mango_ctm_rejection_confirmed(bool plain_before,
++		bool ctm_test_ok, int ctm_error, bool plain_after) {
++	return plain_before && !ctm_test_ok &&
++		ctm_error != EBUSY && ctm_error != EAGAIN && ctm_error != EINTR &&
++		plain_after;
++}
++
+ #endif
+diff --git a/src/manage/monitor.c b/src/manage/monitor.c
+--- a/src/manage/monitor.c
++++ b/src/manage/monitor.c
+@@ -26,4 +26,5 @@
+ #include "mango/manage/xwayland_primary.h"
+ #include "mango/workspace_overview/workspace_overview.h"
++#include <errno.h>
+ #include <fcntl.h>
+ #include <scenefx/render/fx_renderer/fx_renderer.h>
+@@ -393,16 +394,17 @@ bool blur_layer_on_wallpaper(uint32_t layer) {
+ 	}
+ }
+ 
+-static void monitor_stage_ctm(Monitor *m, struct wlr_output_state *state) {
++static void monitor_stage_ctm(Monitor *m, struct wlr_output_state *state, bool test) {
+ 	bool enabled = state->committed & WLR_OUTPUT_STATE_ENABLED ?
+ 		state->enabled : m->wlr_output->enabled;
+ 	if (!enabled || !m->ctm_pending || m->ctm_failed)
+ 		return;
+ 	if (!wlr_output_is_drm(m->wlr_output)) {
+-		if (m->saturation != 1.0f)
++		if (m->saturation != 1.0f && !test)
+ 			mango_error(true, WLR_ERROR,
+ 						"Output %s is not DRM; hardware saturation unavailable",
+ 						m->wlr_output->name);
+-		m->ctm_pending = false;
++		if (!test)
++			m->ctm_pending = false;
+ 		return;
+ 	}
+@@ -412,6 +414,42 @@ static void monitor_stage_ctm(Monitor *m, struct wlr_output_state *state) {
+ 	wlr_output_state_set_ctm(state, m->saturation == 1.0f ? NULL : matrix);
+ }
+ 
++// Compare identical candidate states except for CTM. Never change the live
++// monitor or commit an output while diagnosing a failed combined commit.
++static bool monitor_ctm_rejected(Monitor *m, struct wlr_output_state *state) {
++	if (!(state->committed & WLR_OUTPUT_STATE_CTM) || !state->ctm_enabled)
++		return false;
++	struct wlr_output_state plain = *state;
++	plain.committed &= ~WLR_OUTPUT_STATE_CTM;
++	bool before = wlr_output_test_state(m->wlr_output, &plain);
++	if (!before)
++		return false;
++	errno = 0;
++	bool ctm_ok = wlr_output_test_state(m->wlr_output, state);
++	int error = errno;
++	if (ctm_ok || error == EBUSY || error == EAGAIN || error == EINTR)
++		return false;
++	bool after = wlr_output_test_state(m->wlr_output, &plain);
++	return mango_ctm_rejection_confirmed(before, ctm_ok, error, after);
++}
++
++// Output-management TEST_ONLY follows the same CTM/neutral/plain sequence as
++// apply, but must not mutate the monitor's desired state or failure flags.
++static bool monitor_test_ctm_fallback(Monitor *m, struct wlr_output_state *state) {
++	state->tearing_page_flip = mango_saturation_allow_tearing(
++		state->tearing_page_flip, state->committed & WLR_OUTPUT_STATE_CTM);
++	if (wlr_output_test_state(m->wlr_output, state))
++		return true;
++	if (!monitor_ctm_rejected(m, state))
++		return false;
++	struct wlr_output_state neutral = *state;
++	wlr_output_state_set_ctm(&neutral, NULL);
++	if (wlr_output_test_state(m->wlr_output, &neutral))
++		return true;
++	neutral.committed &= ~WLR_OUTPUT_STATE_CTM;
++	return wlr_output_test_state(m->wlr_output, &neutral);
++}
++
+ static bool monitor_commit_ctm_fallback(Monitor *m, struct wlr_output_state *state) {
+ 	state->tearing_page_flip = mango_saturation_allow_tearing(
+ 		state->tearing_page_flip, state->committed & WLR_OUTPUT_STATE_CTM);
+@@ -422,25 +460,32 @@ static bool monitor_commit_ctm_fallback(Monitor *m, struct wlr_output_state *state) {
+ 			m->ctm_pending = true;
+ 		return true;
+ 	}
+-	if (!(state->committed & WLR_OUTPUT_STATE_CTM))
++	if (!monitor_ctm_rejected(m, state)) {
++		// Inconclusive or transient failure: retain the desired CTM for retry.
+ 		return false;
++	}
+ 
+ 	mango_error(true, WLR_ERROR,
+-				"Output %s rejected CTM (or combined state); trying neutral; "
++				"Output %s rejected CTM in isolated TEST_ONLY probes; trying neutral; "
+ 				"check DRM CRTC CTM support and atomic modesetting",
+ 				m->wlr_output->name);
+-	m->ctm_failed = true;
+-	m->ctm_pending = false;
+ 	wlr_output_state_set_ctm(state, NULL);
+-	if (wlr_output_commit_state(m->wlr_output, state))
++	if (wlr_output_commit_state(m->wlr_output, state)) {
++		m->ctm_failed = true;
++		m->ctm_pending = false;
+ 		return true;
++	}
+ 	mango_error(true, WLR_ERROR,
+ 				"Neutral CTM fallback failed on %s; hardware CTM state is "
+ 				"UNKNOWN. Read back the CRTC CTM before claiming restoration",
+ 				m->wlr_output->name);
+ 	// Preserve the usable output, but do not claim that hardware is neutral.
+ 	state->committed &= ~WLR_OUTPUT_STATE_CTM;
+-	return wlr_output_commit_state(m->wlr_output, state);
++	if (!wlr_output_commit_state(m->wlr_output, state))
++		return false;
++	m->ctm_failed = true;
++	m->ctm_pending = false;
++	return true;
+ }
+ 
+ bool mango_scene_output_commit(struct wlr_scene_output *scene_output,
+@@ -511,7 +556,7 @@ bool mango_scene_output_commit(struct wlr_scene_output *scene_output,
+ }
+ 
+ bool mango_output_commit(Monitor *m) {
+-	monitor_stage_ctm(m, &m->pending);
++	monitor_stage_ctm(m, &m->pending, false);
+ 	bool committed = monitor_commit_ctm_fallback(m, &m->pending);
+ 	if (committed) {
+ 		wlr_output_state_finish(&m->pending);
+@@ -873,5 +918,5 @@ void handle_new_output(struct wl_listener *listener, void *data) {
+ 
+-	monitor_stage_ctm(m, &state);
++	monitor_stage_ctm(m, &state, false);
+ 	if (!monitor_commit_ctm_fallback(m, &state))
+ 		mango_error(true, WLR_ERROR, "Failed initial output commit %s",
+ 					wlr_output->name);
+@@ -1385,8 +1430,8 @@ void output_manager_apply_or_test(struct wlr_output_configuration_v1 *config,
+ 
+ 	apply_or_test:
++		monitor_stage_ctm(m, &state, test);
+ 		if (!test) {
+-			monitor_stage_ctm(m, &state);
+ 			ok &= monitor_commit_ctm_fallback(m, &state);
+ 		} else {
+-			ok &= wlr_output_test_state(wlr_output, &state);
++			ok &= monitor_test_ctm_fallback(m, &state);
+ 		}
+diff --git a/tests/saturation.c b/tests/saturation.c
+--- a/tests/saturation.c
++++ b/tests/saturation.c
+@@ -10,4 +10,11 @@ static void near(double actual, double expected) {
+ }
+ 
+ int main(void) {
++	// EBUSY or a failure common to plain/CTM must not latch ctm_failed.
++	assert(!mango_ctm_rejection_confirmed(false, false, EINVAL, true));
++	assert(!mango_ctm_rejection_confirmed(true, false, EBUSY, true));
++	assert(!mango_ctm_rejection_confirmed(true, false, EAGAIN, true));
++	assert(!mango_ctm_rejection_confirmed(true, false, EINVAL, false));
++	assert(!mango_ctm_rejection_confirmed(true, true, 0, true));
++	assert(mango_ctm_rejection_confirmed(true, false, EINVAL, true));
+ 	assert(!mango_saturation_allow_tearing(true, true));

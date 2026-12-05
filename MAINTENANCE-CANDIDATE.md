@@ -1,0 +1,13 @@
+# Unreleased maintenance candidate: 0.19.9-2
+
+This branch adds `wlroots-maintenance.patch`, `mango-maintenance.patch` and `mango-maintenance-stage.patch` **after** the validated 0.19.9-1 patches. `PKGBUILD` is byte-identical to the previously completed candidate recipe (SHA-256 `e91899e0bc04bed6172192eabbff477f47d57f6381871ee1b3a05dab1df5120b`). The installed 0.19.9-1 package was not changed or upgraded.
+
+Changes made in the last maintenance assignment:
+
+1. On shutdown, check the live CRTC CTM before clearing an owned blob. Retry **only** `EBUSY`, at most two retries after the initial attempt, 10 ms apart, and only while the session is active and DRM master is held. Log failures with the CRTC and mark hardware state unverified; never seize master or clear a changed/unowned CTM.
+2. Do not treat a failed combined output commit as a CTM rejection. Require plain TEST_ONLY success, CTM TEST_ONLY non-transient failure, then another plain TEST_ONLY success. Otherwise leave the desired CTM pending. Latch CTM failure only after confirmed rejection **and** successful neutral/plain fallback.
+3. Output-management TEST_ONLY stages the CTM like apply and tests the same neutral/plain fallback without mutating CTM pending/failure/saturation state or committing the display. A non-DRM test does not mark the monitor handled. Unrelated existing monitor-management test side effects were not changed.
+
+Recorded verification from that assignment (not repeated as a graphical acceptance test here): `makepkg --verifysource` passed **13/13** checksums; a fresh `makepkg --check -f` completed with wlroots `ctm-blobs` and `ctm-state` **2/2** passing and the MangoWM saturation/policy test passing; the separate project `make test` passed **3/3**. The output-manager test/apply staging and monitor-state isolation were reviewed in source, **not** exercised with a live output-manager client. The built 0.19.9-2 archive's SHA-256 was `d54ed77c66c98fdbd71f0e599a690c3b2a750ffaf54706df530b9b4a319c9382`; archive metadata listed only the eight intended package files, with no provides/conflicts/replaces/install script. Staged MangoWM and SceneFX kept `$ORIGIN` RUNPATHs and resolved both private libraries. That archive is intentionally **not** in this repository.
+
+Remaining uncertainty: lost DRM master leaves cleanup unverified; three `EBUSY` attempts can still fail; TEST_ONLY can be inconclusive or race changing kernel state and does not guarantee a later apply. No new graphical-session acceptance, real-hardware master-loss, suspend or restart/login test was done for this candidate. This branch is **not** a published release or a recommendation to upgrade an installed working package.
