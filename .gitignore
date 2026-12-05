@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 git-enjoyer
 # Keep the publication history source-only. Upstream archives are fetched by makepkg.
 *.tar.gz
 *.pkg.tar.*

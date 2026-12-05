@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 git-enjoyer
 """Clear only stale Meson build-directory bytes left after install_rpath rewriting.
 
 Meson changes the RUNPATH to $ORIGIN but leaves the old, no-longer-referenced

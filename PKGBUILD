@@ -1,11 +1,12 @@
-# Maintainer: local Phase 6A package review
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 git-enjoyer
 # Private wlroots/SceneFX ABI: never provide or replace the system packages.
 pkgname=mangowm-ctm
 pkgver=0.19.9
 pkgrel=2
 pkgdesc='MangoWM with hardware CRTC saturation and a private graphics stack'
 arch=(x86_64)
-url='https://github.com/mangowm/mango'
+url='https://github.com/git-enjoyer/mangowm-ctm'
 license=(GPL-3.0-or-later MIT)
 depends=(
   bash gawk grep glibc wayland libinput libdrm pixman libxkbcommon pcre2 pango
@@ -33,6 +34,7 @@ source=(
   private-runpath-scenefx.patch
   mango-ctm
   scrub-unused-rpath.py
+  standalone-MIT-LICENSE
 )
 sha256sums=(
   d4d7c5f4ff5729d5eff33859b58ab7ced812aca54367b75ecbdaf9aae448fff6
@@ -46,8 +48,9 @@ sha256sums=(
   98a3da0bbc5aed8ce78700ac39df5f1b522206e7910a99444d409ff21e5b1e47
   605cfa7cd3c2914215cf93ca5be2d76279c40342458f36f0b184baff49240b74
   1d1a09454de4f3e84ded5b8f1a6753348f47000f2710a5f6848321f7094942a7
-  96e3acd64eda00cdd3cb1bd0617d53c9446b135a57f4921a308ceb0a8253c7a8
-  3bd4e39d8cda20b0aef1b7ef3409d68612ea291fab42f8745118c8f5ac1a1787
+  24a44e93c8e0d981184d9a50239bddfc042c51c2e6a39bcda86f5c46660c3c11
+  c692f1734567e00ecb49dd6dd16ab5ad98c8ffdec2661d0c38b499ec0aecd411
+  d10dbca37a380025236679976141f2ed1b18eec42617e459241c4220d1126868
 )
 
 prepare() {
@@ -129,6 +132,8 @@ package() {
     "$pkgdir/usr/share/licenses/$pkgname/scenefx-LICENSE"
   install -Dm644 "$srcdir/mango-$_mango/LICENSE" \
     "$pkgdir/usr/share/licenses/$pkgname/mango-LICENSE"
+  install -Dm644 "$srcdir/standalone-MIT-LICENSE" \
+    "$pkgdir/usr/share/licenses/$pkgname/standalone-MIT-LICENSE"
   install -Dm644 "$srcdir/mango-$_mango/docs/configuration/monitors.md" \
     "$pkgdir/usr/share/doc/$pkgname/monitors.md"
 }
