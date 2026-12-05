@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-FileCopyrightText: 2026 git-enjoyer -->
 # MangoCTM
 
 MangoCTM is an independent Arch Linux package for [MangoWM](https://github.com/mangowm/mango) with per-monitor hardware saturation. It builds a private, ABI-matched [wlroots](https://gitlab.freedesktop.org/wlroots/wlroots) and [SceneFX](https://github.com/wlrfx/scenefx) stack; it does not replace the system compositor, libraries or default configuration. This project is not endorsed by those upstream projects.
@@ -36,10 +38,16 @@ Noctalia can run as usual alongside MangoCTM; its Night Light gamma LUT was obse
 
 ## Limitations
 
-The historical intermittent DRM atomic `EBUSY` failure is unresolved; the failed request's CTM membership was not traced. Pause-time CRTC-disable diagnostics also occurred with unpatched MangoWM. An active Noctalia Night Light gamma LUT can persist after normal exit; this was reproduced with stock MangoWM and must not be mistaken for a neutral hardware state. Support for other GPUs, outputs, kernels or rolling-release dependency versions has not been established. If the private ABI or system dependencies change, rebuild and recheck the complete stack. The separate **0.19.9-2 maintenance candidate** is not included in this release branch and has not had graphical-session acceptance testing.
+The historical intermittent DRM atomic `EBUSY` failure is unresolved; the failed request's CTM membership was not traced. Pause-time CRTC-disable diagnostics also occurred with unpatched MangoWM. An active Noctalia Night Light gamma LUT can persist after normal exit; this was reproduced with stock MangoWM and must not be mistaken for a neutral hardware state.
+
+**Source-reviewed 0.19.9-1 risks, not demonstrated runtime failures:** CTM restoration cannot be guaranteed if DRM master access is lost or shutdown cleanup fails. An unrelated atomic commit failure can be misclassified as a CTM rejection, disabling saturation until configuration reload or output recreation. Output-management configuration testing does not stage and fully validate the CTM state later applied. The separate, unreleased **0.19.9-2 maintenance candidate** addresses these paths but has not received graphical acceptance testing; it is not part of the published 0.19.9-1 tag.
+
+Support for other GPUs, outputs, kernels or rolling-release dependency versions has not been established. If the private ABI or system dependencies change, rebuild and recheck the complete stack.
 
 ## Source, tests and licenses
 
 Pinned source commits: MangoWM `7489df105e834e80b5a58d3bb90b86ac39d0236d`, wlroots `d783533489e1f75d6886c2ab5c5960090ef268f8`, SceneFX `37ccd723bef49e6891156ffafce8f549f01446cc`. The packaging patches add CTM and saturation behavior; regression tests for CTM state/blob lifecycle and saturation are added by those patches and run by `PKGBUILD`'s `check()`. `scrub-unused-rpath.py` operates only on staged, stripped build output.
 
-MangoWM is GPL-3.0-or-later; wlroots and SceneFX are MIT-licensed. Their upstream license texts are preserved in `licenses/` and installed under `/usr/share/licenses/mangowm-ctm/`. Upstream archives retain their original file-level copyright notices. This independent modification does not relicense upstream code. Implementation and documentation were AI-assisted; hardware operation, observations and acceptance testing were led by a human.
+**ELF helper assumptions:** Meson installs `$ORIGIN` as the live RUNPATH but can leave an unused build-directory string in `.dynstr`. The scrub helper requires exactly one live `$ORIGIN` RUNPATH, checks that the old path is confined to the expected unused string slot, clears only those bytes after stripping, and aborts on an unexpected layout or a remaining source path. It does not add a global loader path or run against installed binaries. An isolated Meson 1.12.1 probe showed that setting both `build_rpath` and `install_rpath` to `$ORIGIN` still leaves the unused build path; this was **not** a full graphics-stack build or a validation of a replacement, so the helper is retained.
+
+MangoWM is GPL-3.0-or-later; wlroots and SceneFX are MIT-licensed. Their upstream license texts are preserved in `licenses/` and installed under `/usr/share/licenses/mangowm-ctm/`. Upstream archives retain their original file-level copyright notices. See [LICENSING.md](LICENSING.md) for the licenses applying to original repository files and patches; this does not relicense upstream code. Implementation and documentation were AI-assisted; hardware operation, observations and acceptance testing were led by a human.

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 git-enjoyer
 # Do not start a compositor with a partially upgraded or mismatched private stack.
 set -euo pipefail
 
