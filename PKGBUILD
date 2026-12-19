@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 git-enjoyer
 # Private wlroots/SceneFX ABI: never provide or replace the system packages.
 pkgname=mangowm-ctm
-pkgver=0.19.9
+pkgver=0.19.18
 pkgrel=1
 pkgdesc='MangoWM with hardware CRTC saturation and a private graphics stack'
 arch=(x86_64)
@@ -17,14 +17,15 @@ depends=(
 makedepends=(meson ninja pkgconf gcc wayland-protocols python binutils)
 options=('!lto' '!debug')
 
-_wlr=d783533489e1f75d6886c2ab5c5960090ef268f8
+_wlr=4748d7d6088bf598e8f0858f128b9d2c99f3f6e0
 _scene=37ccd723bef49e6891156ffafce8f549f01446cc
-_mango=7489df105e834e80b5a58d3bb90b86ac39d0236d
+_mango=dbd56f0d0026424762b98dd74319a88146303de7
 source=(
   "wlroots-${_wlr}.tar.gz::https://gitlab.freedesktop.org/wlroots/wlroots/-/archive/${_wlr}/wlroots-${_wlr}.tar.gz"
   "scenefx-${_scene}.tar.gz::https://github.com/wlrfx/scenefx/archive/${_scene}.tar.gz"
   "mango-${_mango}.tar.gz::https://github.com/mangowm/mango/archive/${_mango}.tar.gz"
   wlroots-ctm.patch
+  wlroots-libinput-1.33.patch
   mango-saturation.patch
   mango-tearing.patch
   private-runpath-mango.patch
@@ -34,10 +35,11 @@ source=(
   standalone-MIT-LICENSE
 )
 sha256sums=(
-  d4d7c5f4ff5729d5eff33859b58ab7ced812aca54367b75ecbdaf9aae448fff6
+  e0031fa0b9946f5b91d93065d56005adff0a4a8ac996b7afeb8fe1ed30a207bd
   7f595ead422fa12c1aae2af65402d1cf78ac6a8726cfb5a511b208a788981e13
-  1aea54c5ee5c72ea2ba0dc056bf2f21dbe23df049b53495de98ffb8038216487
+  9ec394c24e8a33e29148f15433f8770a46365a1b9082d149125a239e90ca07fd
   3ee1b6f700850069005cd3ce65d80e529dce7625799dc8be6cd1556ff2825a44
+  fcdfd199e2fbce6bf2b36b29f52fb26daad298285a2c2d7af344fd28dbf58ec2
   232c3c3a53014ca4ae47d57171f52ce4da1690989bc90adcafb8a055336be890
   e3e1506c9158a7bd83491925db7addf6e0c523fe9ac771a68563062a31b3a523
   605cfa7cd3c2914215cf93ca5be2d76279c40342458f36f0b184baff49240b74
@@ -50,6 +52,7 @@ sha256sums=(
 prepare() {
   cd "$srcdir/wlroots-$_wlr"
   patch -Np1 -i "$srcdir/wlroots-ctm.patch"
+  patch -Np1 -i "$srcdir/wlroots-libinput-1.33.patch"
 
   cd "$srcdir/scenefx-$_scene"
   patch -Np1 -i "$srcdir/private-runpath-scenefx.patch"

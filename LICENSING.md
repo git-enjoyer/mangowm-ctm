@@ -13,8 +13,11 @@ Modifications to upstream sources retain their respective licenses:
 | Patch files | SPDX license identifier | Upstream project |
 | --- | --- | --- |
 | `mango-saturation.patch`, `mango-tearing.patch`, `private-runpath-mango.patch` | `GPL-3.0-or-later` | MangoWM |
-| `wlroots-ctm.patch` | `MIT` | wlroots |
+| `wlroots-ctm.patch`, `wlroots-libinput-1.33.patch` | `MIT` | wlroots |
 | `private-runpath-scenefx.patch` | `MIT` | SceneFX |
+
+`wlroots-libinput-1.33.patch` reproduces upstream wlroots commit
+`34faf7a8f48513729856b505324b9dcefc5247c9`, which is MIT-licensed.
 
 Unreleased maintenance patches, if present on the separate candidate branch:
 `mango-maintenance.patch` and `mango-maintenance-stage.patch` are

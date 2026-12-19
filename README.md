@@ -14,7 +14,9 @@ MangoCTM is a temporary, independent solution for users who need hardware displa
 
 The **0.19.9-1 package** was tested on a system with Intel HD Graphics 4000 (Ivy Bridge, i915), internal 1366×768 60 Hz display, Arch Linux, MangoWM 0.19.9, wlroots 0.20.2 and SceneFX 0.5. Physical readback and visual checks covered grayscale, neutral and 1.5 saturation, Noctalia Night Light, VT returns, a brief monitor toggle and normal exit. The installed 0.19.9-1 package has also been used daily. These are specific observations, not a compatibility guarantee.
 
-An **earlier MangoWM 0.19.0 checkpoint**, not the packaged 0.19.9-1 release, was measured with three 40-second `pidstat` samples per setting during the same 640×360/24 fps software-decoded `mpv --vo=wlshm` workload: compositor CPU mean **6.34%** at 1.0 vs **6.20%** at 1.5 (percentage of one CPU); RSS ranges **81,300–81,396 KiB** vs **80,856–81,076 KiB**. The difference is within observed variation. GPU use and 0.19.9-1 performance were not measured; no zero-overhead or speedup claim is made.
+The **0.19.18-1 package** passed offline checks on Arch Linux x86_64 with libinput 1.33.1: `makepkg --verifysource` passed all 12 SHA-256 checks, `makepkg --check` passed the wlroots `ctm-blobs` and `ctm-state` tests and the MangoWM saturation test, and the extracted package resolved both private libraries through `$ORIGIN`. An installed-package smoke test on the same Intel hardware covered saturation transitions, private Noctalia Night Light, VT returns and normal exit, with expected visual results and DRM property readbacks. Both private libraries were confirmed loaded. The log recorded two early atomic `EBUSY` failures, pause-time CRTC-disable errors during VT returns, and an input-processing lag warning; the display recovered and the subsequent readbacks matched expectations.
+
+An **earlier MangoWM 0.19.0 checkpoint**, not a packaged release, was measured with three 40-second `pidstat` samples per setting during the same 640×360/24 fps software-decoded `mpv --vo=wlshm` workload: compositor CPU mean **6.34%** at 1.0 vs **6.20%** at 1.5 (percentage of one CPU); RSS ranges **81,300–81,396 KiB** vs **80,856–81,076 KiB**. The difference is within observed variation. GPU use and packaged-release performance were not measured; no zero-overhead or speedup claim is made.
 
 ## Build, use and removal
 
@@ -24,7 +26,7 @@ On Arch Linux x86_64, install the `PKGBUILD` dependencies and use `makepkg` **wi
 makepkg --verifysource
 makepkg --check             # forces the packaged CTM and saturation regression tests
 # Inspect the archive before installation; installing changes the local package database.
-sudo pacman -U ./mangowm-ctm-0.19.9-1-x86_64.pkg.tar.zst
+sudo pacman -U ./mangowm-ctm-0.19.18-1-x86_64.pkg.tar.zst
 mango-ctm --check-private-libs
 ```
 
@@ -34,7 +36,7 @@ Use a **separate** MangoWM configuration and choose the matching output name:
 monitor_rule=name:^LVDS-1$,scale:1,saturation:1.5
 ```
 
-Check it offline with `mango-ctm -c /path/to/your/config.conf -p`, then, from a suitable graphical session/VT, launch `mango-ctm -c /path/to/your/config.conf`. Do not launch a second compositor on the active seat. Other MangoWM options and `mmsg` remain provided by the normal MangoWM installation. To remove the package, first exit its session normally and make sure no session selector still points to `mango-ctm`, then run `sudo pacman -R mangowm-ctm`. Package removal does not reset display hardware state or edit your configuration.
+Check it offline with `mango-ctm -c /path/to/your/config.conf -p`, then, from a suitable graphical session/VT, launch `mango-ctm -c /path/to/your/config.conf`. MangoWM 0.19.18 reports obsolete options such as `drag_tile_small` as unknown, so remove them in the separate configuration before launching. Do not launch a second compositor on the active seat. Other MangoWM options and `mmsg` remain provided by the normal MangoWM installation. To remove the package, first exit its session normally and make sure no session selector still points to `mango-ctm`, then run `sudo pacman -R mangowm-ctm`. Package removal does not reset display hardware state or edit your configuration.
 
 Noctalia can run as usual alongside MangoCTM; its Night Light gamma LUT was observed working at the same time as the vivid CTM. Noctalia Greeter can select a separate MangoCTM session entry, but this repository does **not** install or configure a greeter, a desktop entry, Noctalia settings or a daily config. The earlier greeter preselection was configured locally but its login path was not exercised in the documented deployment test.
 
@@ -42,13 +44,13 @@ Noctalia can run as usual alongside MangoCTM; its Night Light gamma LUT was obse
 
 The historical intermittent DRM atomic `EBUSY` failure is unresolved; the failed request's CTM membership was not traced. Pause-time CRTC-disable diagnostics also occurred with unpatched MangoWM. An active Noctalia Night Light gamma LUT can persist after normal exit; this was reproduced with stock MangoWM and must not be mistaken for a neutral hardware state.
 
-**Source-reviewed 0.19.9-1 risks, not demonstrated runtime failures:** CTM restoration cannot be guaranteed if DRM master access is lost or shutdown cleanup fails. An unrelated atomic commit failure can be misclassified as a CTM rejection, disabling saturation until configuration reload or output recreation. Output-management configuration testing does not stage and fully validate the CTM state later applied. The separate, unreleased **0.19.9-2 maintenance candidate** addresses these paths but has not received graphical acceptance testing; it is not part of the published 0.19.9-1 tag.
+**Source-reviewed risks, carried over from 0.19.9-1 and not demonstrated runtime failures:** CTM restoration cannot be guaranteed if DRM master access is lost or shutdown cleanup fails. An unrelated atomic commit failure can be misclassified as a CTM rejection, disabling saturation until configuration reload or output recreation. Output-management configuration testing does not stage and fully validate the CTM state later applied. Separate unreleased hardening work addresses these paths but is not included in 0.19.18-1.
 
 Support for other GPUs, outputs, kernels or rolling-release dependency versions has not been established. If the private ABI or system dependencies change, rebuild and recheck the complete stack.
 
 ## Source, tests and licenses
 
-Pinned source commits: MangoWM `7489df105e834e80b5a58d3bb90b86ac39d0236d`, wlroots `d783533489e1f75d6886c2ab5c5960090ef268f8`, SceneFX `37ccd723bef49e6891156ffafce8f549f01446cc`. The packaging patches add CTM and saturation behavior; regression tests for CTM state/blob lifecycle and saturation are added by those patches and run by `PKGBUILD`'s `check()`. `scrub-unused-rpath.py` operates only on staged, stripped build output.
+Pinned source commits: MangoWM `dbd56f0d0026424762b98dd74319a88146303de7` (0.19.18), wlroots `4748d7d6088bf598e8f0858f128b9d2c99f3f6e0` (0.20.3), SceneFX `37ccd723bef49e6891156ffafce8f549f01446cc` (0.5). `wlroots-libinput-1.33.patch` backports upstream wlroots `34faf7a8f48513729856b505324b9dcefc5247c9` for libinput 1.33 compatibility. The packaging patches add CTM and saturation behavior; regression tests for CTM state/blob lifecycle and saturation are added by those patches and run by `PKGBUILD`'s `check()`. `scrub-unused-rpath.py` operates only on staged, stripped build output.
 
 **ELF helper assumptions:** Meson installs `$ORIGIN` as the live RUNPATH but can leave an unused build-directory string in `.dynstr`. The scrub helper requires exactly one live `$ORIGIN` RUNPATH, checks that the old path is confined to the expected unused string slot, clears only those bytes after stripping, and aborts on an unexpected layout or a remaining source path. It does not add a global loader path or run against installed binaries. An isolated Meson 1.12.1 probe showed that setting both `build_rpath` and `install_rpath` to `$ORIGIN` still leaves the unused build path; this was **not** a full graphics-stack build or a validation of a replacement, so the helper is retained.
 
