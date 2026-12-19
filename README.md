@@ -4,6 +4,8 @@
 
 MangoCTM is an independent Arch Linux package for [MangoWM](https://github.com/mangowm/mango) with per-monitor hardware saturation. It builds a private, ABI-matched [wlroots](https://gitlab.freedesktop.org/wlroots/wlroots) and [SceneFX](https://github.com/wlrfx/scenefx) stack; it does not replace the system compositor, libraries or default configuration. This project is not endorsed by those upstream projects.
 
+MangoCTM is a temporary, independent solution for users who need hardware display saturation while equivalent upstream functionality is unavailable. The project is intended to become redundant once suitable native support is available.
+
 ## How it works
 
 `monitor_rule` accepts `saturation:0.0`–`2.0` (1.0 is neutral). MangoWM computes a Rec.709 luminance-based 3×3 saturation matrix; the patched wlroots DRM backend sends it to the atomic KMS CRTC **CTM** property. Neutral removes the CTM blob. This is display hardware color processing, not a per-frame pixel shader. Gamma LUTs remain available for Night Light. A display needs an atomic DRM backend and a CRTC with CTM support; unsupported/non-DRM outputs do not gain saturation. The launcher checks that both private libraries resolve from the package directory before running MangoWM.
