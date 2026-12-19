@@ -29,7 +29,6 @@ source=(
   mango-saturation.patch
   mango-tearing.patch
   mango-maintenance.patch
-  mango-maintenance-stage.patch
   private-runpath-mango.patch
   private-runpath-scenefx.patch
   mango-ctm
@@ -41,11 +40,10 @@ sha256sums=(
   7f595ead422fa12c1aae2af65402d1cf78ac6a8726cfb5a511b208a788981e13
   1aea54c5ee5c72ea2ba0dc056bf2f21dbe23df049b53495de98ffb8038216487
   3ee1b6f700850069005cd3ce65d80e529dce7625799dc8be6cd1556ff2825a44
-  ba48e04947f92e1e8ee29860252d2dbb7a07d1786e7be68d2a34cf753768f9b3
+  7f7a4fbefe0d8314524e776cb88094fbd0327471925d3e2191fdd6e7244ebe84
   232c3c3a53014ca4ae47d57171f52ce4da1690989bc90adcafb8a055336be890
   e3e1506c9158a7bd83491925db7addf6e0c523fe9ac771a68563062a31b3a523
-  e5fa9189fad49c92034d612726af5e10d5ee109947f10469533714bd7d0fafcf
-  98a3da0bbc5aed8ce78700ac39df5f1b522206e7910a99444d409ff21e5b1e47
+  629ea53ec20bd422a25f2c130e3610ee0967d529d8f993a2b7907bef63200c0e
   605cfa7cd3c2914215cf93ca5be2d76279c40342458f36f0b184baff49240b74
   1d1a09454de4f3e84ded5b8f1a6753348f47000f2710a5f6848321f7094942a7
   24a44e93c8e0d981184d9a50239bddfc042c51c2e6a39bcda86f5c46660c3c11
@@ -65,7 +63,6 @@ prepare() {
   patch -Np1 -i "$srcdir/mango-saturation.patch"
   patch -Np1 -i "$srcdir/mango-tearing.patch"
   patch -Np1 -i "$srcdir/mango-maintenance.patch"
-  patch -Np1 -i "$srcdir/mango-maintenance-stage.patch"
   patch -Np1 -i "$srcdir/private-runpath-mango.patch"
 }
 

@@ -1,30 +1,165 @@
 diff --git a/include/mango/manage/saturation.h b/include/mango/manage/saturation.h
 --- a/include/mango/manage/saturation.h
 +++ b/include/mango/manage/saturation.h
-@@ -41,4 +41,13 @@ static inline bool mango_saturation_allow_tearing(bool requested, bool ctm_changing) {
+@@ -41,4 +41,146 @@
  	return requested && !ctm_changing;
  }
  
++// Deterministic rejection errors from DRM/KMS or wlroots capability checks.
++// Zero/unknown, transient (EBUSY/EAGAIN/EINTR), permission, or OOM errors
++// must never latch permanent CTM failure.
++static inline bool mango_ctm_error_deterministic(int error) {
++	return error == EINVAL || error == ENOTSUP || error == ERANGE ||
++		error == ENOSYS;
++}
++
 +// A failed combined commit is not evidence that CTM caused the failure.
 +// Two successful plain TEST_ONLY probes bracket the failed CTM probe.
++// Note: stripping WLR_OUTPUT_STATE_CTM from "plain" tests the backend's
++// baseline state (which inherits any already-committed output CTM), so
++// "plain" is CTM-unchanged rather than guaranteed CTM-free.
 +static inline bool mango_ctm_rejection_confirmed(bool plain_before,
 +		bool ctm_test_ok, int ctm_error, bool plain_after) {
 +	return plain_before && !ctm_test_ok &&
-+		ctm_error != EBUSY && ctm_error != EAGAIN && ctm_error != EINTR &&
++		mango_ctm_error_deterministic(ctm_error) &&
 +		plain_after;
++}
++
++enum mango_ctm_diag {
++	MANGO_CTM_DIAG_INCONCLUSIVE = 0,
++	MANGO_CTM_DIAG_TRANSIENT,
++	MANGO_CTM_DIAG_REJECTED,
++};
++
++static inline enum mango_ctm_diag mango_ctm_diagnose(bool plain_before,
++		bool ctm_test_ok, int ctm_error, bool plain_after) {
++	if (!plain_before || ctm_test_ok || !plain_after)
++		return MANGO_CTM_DIAG_INCONCLUSIVE;
++	if (mango_ctm_error_deterministic(ctm_error))
++		return MANGO_CTM_DIAG_REJECTED;
++	return MANGO_CTM_DIAG_TRANSIENT;
++}
++
++enum mango_ctm_variant {
++	MANGO_CTM_VARIANT_ORIGINAL = 0,
++	MANGO_CTM_VARIANT_NEUTRAL,
++	MANGO_CTM_VARIANT_PLAIN,
++};
++
++enum mango_ctm_outcome {
++	MANGO_CTM_OUTCOME_OK = 0,
++	MANGO_CTM_OUTCOME_FAILED,
++	MANGO_CTM_OUTCOME_FALLBACK_NEUTRAL,
++	MANGO_CTM_OUTCOME_FALLBACK_PLAIN_REJECTED,
++	MANGO_CTM_OUTCOME_FALLBACK_PLAIN_DEFERRED,
++};
++
++typedef bool (*mango_ctm_test_fn)(void *ctx, enum mango_ctm_variant variant,
++		int *error_out);
++typedef bool (*mango_ctm_commit_fn)(void *ctx, enum mango_ctm_variant variant);
++
++static inline enum mango_ctm_diag mango_ctm_probe_rejection(
++		mango_ctm_test_fn test_fn, void *ctx) {
++	int ignored = 0;
++	bool before = test_fn(ctx, MANGO_CTM_VARIANT_PLAIN, &ignored);
++	if (!before)
++		return MANGO_CTM_DIAG_INCONCLUSIVE;
++	int ctm_error = 0;
++	bool ctm_ok = test_fn(ctx, MANGO_CTM_VARIANT_ORIGINAL, &ctm_error);
++	if (ctm_ok)
++		return MANGO_CTM_DIAG_INCONCLUSIVE;
++	bool after = test_fn(ctx, MANGO_CTM_VARIANT_PLAIN, &ignored);
++	return mango_ctm_diagnose(before, ctm_ok, ctm_error, after);
++}
++
++static inline enum mango_ctm_outcome mango_ctm_run_commit(
++		bool has_ctm, bool ctm_enabled, bool disables_output,
++		bool *ctm_pending, bool *ctm_failed,
++		mango_ctm_commit_fn commit_fn, mango_ctm_test_fn test_fn, void *ctx) {
++	if (commit_fn(ctx, MANGO_CTM_VARIANT_ORIGINAL)) {
++		if (has_ctm)
++			*ctm_pending = false;
++		if (disables_output)
++			*ctm_pending = true;
++		return MANGO_CTM_OUTCOME_OK;
++	}
++	if (!has_ctm)
++		return MANGO_CTM_OUTCOME_FAILED;
++
++	enum mango_ctm_diag diag = mango_ctm_probe_rejection(test_fn, ctx);
++	if (ctm_enabled) {
++		if (diag != MANGO_CTM_DIAG_REJECTED)
++			return MANGO_CTM_OUTCOME_FAILED;
++		if (commit_fn(ctx, MANGO_CTM_VARIANT_NEUTRAL)) {
++			*ctm_failed = true;
++			*ctm_pending = disables_output;
++			return MANGO_CTM_OUTCOME_FALLBACK_NEUTRAL;
++		}
++		if (commit_fn(ctx, MANGO_CTM_VARIANT_PLAIN)) {
++			*ctm_failed = true;
++			*ctm_pending = disables_output;
++			return MANGO_CTM_OUTCOME_FALLBACK_PLAIN_REJECTED;
++		}
++		return MANGO_CTM_OUTCOME_FAILED;
++	}
++
++	// Explicit neutral reset (ctm_enabled == false) failed.
++	// Preserve a usable display without claiming hardware is neutral, and keep
++	// *ctm_pending true so the pending reset is never silently dropped.
++	if (diag == MANGO_CTM_DIAG_INCONCLUSIVE)
++		return MANGO_CTM_OUTCOME_FAILED;
++	if (!commit_fn(ctx, MANGO_CTM_VARIANT_PLAIN))
++		return MANGO_CTM_OUTCOME_FAILED;
++	*ctm_pending = true;
++	if (diag == MANGO_CTM_DIAG_REJECTED) {
++		*ctm_failed = true;
++		return MANGO_CTM_OUTCOME_FALLBACK_PLAIN_REJECTED;
++	}
++	return MANGO_CTM_OUTCOME_FALLBACK_PLAIN_DEFERRED;
++}
++
++static inline enum mango_ctm_outcome mango_ctm_run_test(
++		bool has_ctm, bool ctm_enabled,
++		mango_ctm_test_fn test_fn, void *ctx) {
++	int ignored = 0;
++	if (test_fn(ctx, MANGO_CTM_VARIANT_ORIGINAL, &ignored))
++		return MANGO_CTM_OUTCOME_OK;
++	if (!has_ctm)
++		return MANGO_CTM_OUTCOME_FAILED;
++
++	enum mango_ctm_diag diag = mango_ctm_probe_rejection(test_fn, ctx);
++	if (ctm_enabled) {
++		if (diag != MANGO_CTM_DIAG_REJECTED)
++			return MANGO_CTM_OUTCOME_FAILED;
++		if (test_fn(ctx, MANGO_CTM_VARIANT_NEUTRAL, &ignored))
++			return MANGO_CTM_OUTCOME_FALLBACK_NEUTRAL;
++		if (test_fn(ctx, MANGO_CTM_VARIANT_PLAIN, &ignored))
++			return MANGO_CTM_OUTCOME_FALLBACK_PLAIN_REJECTED;
++		return MANGO_CTM_OUTCOME_FAILED;
++	}
++
++	if (diag == MANGO_CTM_DIAG_INCONCLUSIVE)
++		return MANGO_CTM_OUTCOME_FAILED;
++	if (!test_fn(ctx, MANGO_CTM_VARIANT_PLAIN, &ignored))
++		return MANGO_CTM_OUTCOME_FAILED;
++	return diag == MANGO_CTM_DIAG_REJECTED ?
++		MANGO_CTM_OUTCOME_FALLBACK_PLAIN_REJECTED :
++		MANGO_CTM_OUTCOME_FALLBACK_PLAIN_DEFERRED;
 +}
 +
  #endif
 diff --git a/src/manage/monitor.c b/src/manage/monitor.c
 --- a/src/manage/monitor.c
 +++ b/src/manage/monitor.c
-@@ -26,4 +26,5 @@
+@@ -26,6 +26,7 @@
+ #include "mango/manage/tab.h"
  #include "mango/manage/xwayland_primary.h"
  #include "mango/workspace_overview/workspace_overview.h"
 +#include <errno.h>
  #include <fcntl.h>
  #include <scenefx/render/fx_renderer/fx_renderer.h>
-@@ -393,16 +394,17 @@ bool blur_layer_on_wallpaper(uint32_t layer) {
+ #include <scenefx/types/wlr_scene.h>
+@@ -393,17 +394,18 @@
  	}
  }
  
@@ -45,89 +180,150 @@ diff --git a/src/manage/monitor.c b/src/manage/monitor.c
 +			m->ctm_pending = false;
  		return;
  	}
-@@ -412,6 +414,42 @@ static void monitor_stage_ctm(Monitor *m, struct wlr_output_state *state) {
+ 	double matrix[9];
+@@ -412,35 +414,106 @@
  	wlr_output_state_set_ctm(state, m->saturation == 1.0f ? NULL : matrix);
  }
  
-+// Compare identical candidate states except for CTM. Never change the live
-+// monitor or commit an output while diagnosing a failed combined commit.
-+static bool monitor_ctm_rejected(Monitor *m, struct wlr_output_state *state) {
-+	if (!(state->committed & WLR_OUTPUT_STATE_CTM) || !state->ctm_enabled)
-+		return false;
-+	struct wlr_output_state plain = *state;
-+	plain.committed &= ~WLR_OUTPUT_STATE_CTM;
-+	bool before = wlr_output_test_state(m->wlr_output, &plain);
-+	if (!before)
-+		return false;
+-static bool monitor_commit_ctm_fallback(Monitor *m, struct wlr_output_state *state) {
+-	state->tearing_page_flip = mango_saturation_allow_tearing(
+-		state->tearing_page_flip, state->committed & WLR_OUTPUT_STATE_CTM);
+-	if (wlr_output_commit_state(m->wlr_output, state)) {
+-		if (state->committed & WLR_OUTPUT_STATE_CTM)
+-			m->ctm_pending = false;
+-		if ((state->committed & WLR_OUTPUT_STATE_ENABLED) && !state->enabled)
+-			m->ctm_pending = true;
++struct monitor_ctm_ctx {
++	struct wlr_output *output;
++	const struct wlr_output_state *base;
++};
++
++// Build an isolated copy for each variant so caller state (including m->pending)
++// is never mutated across failed fallback or TEST_ONLY attempts. Stripping
++// WLR_OUTPUT_STATE_CTM for PLAIN compares against the backend's baseline state
++// (which inherits any already-committed output CTM).
++static struct wlr_output_state monitor_ctm_variant_state(
++		const struct wlr_output_state *base, enum mango_ctm_variant variant) {
++	struct wlr_output_state copy = *base;
++	if (variant == MANGO_CTM_VARIANT_NEUTRAL) {
++		wlr_output_state_set_ctm(&copy, NULL);
++	} else if (variant == MANGO_CTM_VARIANT_PLAIN) {
++		copy.committed &= ~WLR_OUTPUT_STATE_CTM;
++	}
++	copy.tearing_page_flip = mango_saturation_allow_tearing(
++		copy.tearing_page_flip,
++		((base->committed | copy.committed) & WLR_OUTPUT_STATE_CTM) != 0);
++	return copy;
++}
++
++static bool monitor_ctm_test_cb(void *data, enum mango_ctm_variant variant,
++		int *error_out) {
++	struct monitor_ctm_ctx *ctx = data;
++	struct wlr_output_state candidate =
++		monitor_ctm_variant_state(ctx->base, variant);
 +	errno = 0;
-+	bool ctm_ok = wlr_output_test_state(m->wlr_output, state);
-+	int error = errno;
-+	if (ctm_ok || error == EBUSY || error == EAGAIN || error == EINTR)
-+		return false;
-+	bool after = wlr_output_test_state(m->wlr_output, &plain);
-+	return mango_ctm_rejection_confirmed(before, ctm_ok, error, after);
++	bool ok = wlr_output_test_state(ctx->output, &candidate);
++	if (error_out)
++		*error_out = ok ? 0 : errno;
++	return ok;
++}
++
++static bool monitor_ctm_commit_cb(void *data, enum mango_ctm_variant variant) {
++	struct monitor_ctm_ctx *ctx = data;
++	struct wlr_output_state candidate =
++		monitor_ctm_variant_state(ctx->base, variant);
++	return wlr_output_commit_state(ctx->output, &candidate);
 +}
 +
 +// Output-management TEST_ONLY follows the same CTM/neutral/plain sequence as
-+// apply, but must not mutate the monitor's desired state or failure flags.
-+static bool monitor_test_ctm_fallback(Monitor *m, struct wlr_output_state *state) {
-+	state->tearing_page_flip = mango_saturation_allow_tearing(
-+		state->tearing_page_flip, state->committed & WLR_OUTPUT_STATE_CTM);
-+	if (wlr_output_test_state(m->wlr_output, state))
-+		return true;
-+	if (!monitor_ctm_rejected(m, state))
-+		return false;
-+	struct wlr_output_state neutral = *state;
-+	wlr_output_state_set_ctm(&neutral, NULL);
-+	if (wlr_output_test_state(m->wlr_output, &neutral))
-+		return true;
-+	neutral.committed &= ~WLR_OUTPUT_STATE_CTM;
-+	return wlr_output_test_state(m->wlr_output, &neutral);
++// apply, without mutating monitor desired state, failure flags, or caller state.
++static bool monitor_test_ctm_fallback(Monitor *m,
++		const struct wlr_output_state *state) {
++	struct monitor_ctm_ctx ctx = { .output = m->wlr_output, .base = state };
++	bool has_ctm = (state->committed & WLR_OUTPUT_STATE_CTM) != 0;
++	enum mango_ctm_outcome outcome = mango_ctm_run_test(
++		has_ctm, state->ctm_enabled, monitor_ctm_test_cb, &ctx);
++	return outcome != MANGO_CTM_OUTCOME_FAILED;
 +}
 +
- static bool monitor_commit_ctm_fallback(Monitor *m, struct wlr_output_state *state) {
- 	state->tearing_page_flip = mango_saturation_allow_tearing(
- 		state->tearing_page_flip, state->committed & WLR_OUTPUT_STATE_CTM);
-@@ -422,25 +460,32 @@ static bool monitor_commit_ctm_fallback(Monitor *m, struct wlr_output_state *state) {
- 			m->ctm_pending = true;
++static bool monitor_commit_ctm_fallback(Monitor *m,
++		const struct wlr_output_state *state) {
++	struct monitor_ctm_ctx ctx = { .output = m->wlr_output, .base = state };
++	bool has_ctm = (state->committed & WLR_OUTPUT_STATE_CTM) != 0;
++	bool disables_output =
++		((state->committed & WLR_OUTPUT_STATE_ENABLED) != 0) && !state->enabled;
++	enum mango_ctm_outcome outcome = mango_ctm_run_commit(
++		has_ctm, state->ctm_enabled, disables_output,
++		&m->ctm_pending, &m->ctm_failed,
++		monitor_ctm_commit_cb, monitor_ctm_test_cb, &ctx);
++	switch (outcome) {
++	case MANGO_CTM_OUTCOME_OK:
  		return true;
- 	}
+-	}
 -	if (!(state->committed & WLR_OUTPUT_STATE_CTM))
-+	if (!monitor_ctm_rejected(m, state)) {
-+		// Inconclusive or transient failure: retain the desired CTM for retry.
++	case MANGO_CTM_OUTCOME_FAILED:
  		return false;
-+	}
- 
- 	mango_error(true, WLR_ERROR,
+-
+-	mango_error(true, WLR_ERROR,
 -				"Output %s rejected CTM (or combined state); trying neutral; "
-+				"Output %s rejected CTM in isolated TEST_ONLY probes; trying neutral; "
- 				"check DRM CRTC CTM support and atomic modesetting",
- 				m->wlr_output->name);
+-				"check DRM CRTC CTM support and atomic modesetting",
+-				m->wlr_output->name);
 -	m->ctm_failed = true;
 -	m->ctm_pending = false;
- 	wlr_output_state_set_ctm(state, NULL);
+-	wlr_output_state_set_ctm(state, NULL);
 -	if (wlr_output_commit_state(m->wlr_output, state))
-+	if (wlr_output_commit_state(m->wlr_output, state)) {
-+		m->ctm_failed = true;
-+		m->ctm_pending = false;
++	case MANGO_CTM_OUTCOME_FALLBACK_NEUTRAL:
++		mango_error(true, WLR_ERROR,
++					"Output %s rejected CTM in isolated TEST_ONLY probes; "
++					"fell back to neutral; check DRM CRTC CTM support and "
++					"atomic modesetting",
++					m->wlr_output->name);
  		return true;
-+	}
- 	mango_error(true, WLR_ERROR,
- 				"Neutral CTM fallback failed on %s; hardware CTM state is "
- 				"UNKNOWN. Read back the CRTC CTM before claiming restoration",
- 				m->wlr_output->name);
- 	// Preserve the usable output, but do not claim that hardware is neutral.
- 	state->committed &= ~WLR_OUTPUT_STATE_CTM;
+-	mango_error(true, WLR_ERROR,
+-				"Neutral CTM fallback failed on %s; hardware CTM state is "
+-				"UNKNOWN. Read back the CRTC CTM before claiming restoration",
+-				m->wlr_output->name);
+-	// Preserve the usable output, but do not claim that hardware is neutral.
+-	state->committed &= ~WLR_OUTPUT_STATE_CTM;
 -	return wlr_output_commit_state(m->wlr_output, state);
-+	if (!wlr_output_commit_state(m->wlr_output, state))
-+		return false;
-+	m->ctm_failed = true;
-+	m->ctm_pending = false;
-+	return true;
++	case MANGO_CTM_OUTCOME_FALLBACK_PLAIN_REJECTED:
++		if (state->ctm_enabled) {
++			mango_error(true, WLR_ERROR,
++						"Output %s rejected CTM and neutral CTM fallback failed; "
++						"preserved display state without CTM, hardware CTM state "
++						"is UNKNOWN. Read back the CRTC CTM before claiming restoration",
++						m->wlr_output->name);
++		} else {
++			mango_error(true, WLR_ERROR,
++						"Explicit neutral CTM reset rejected on %s; preserved "
++						"display state without CTM, hardware CTM state is UNKNOWN. "
++						"Automatic retry paused until reload or output recreation; "
++						"read back the CRTC CTM before claiming restoration",
++						m->wlr_output->name);
++		}
++		return true;
++	case MANGO_CTM_OUTCOME_FALLBACK_PLAIN_DEFERRED:
++		mango_error(true, WLR_ERROR,
++					"Explicit neutral CTM reset deferred on %s after transient or "
++					"inconclusive failure; preserved display state without CTM, "
++					"hardware CTM state is UNVERIFIED and reset remains pending",
++					m->wlr_output->name);
++		return true;
++	}
++	return false;
  }
  
  bool mango_scene_output_commit(struct wlr_scene_output *scene_output,
-@@ -511,7 +556,7 @@ bool mango_scene_output_commit(struct wlr_scene_output *scene_output,
+@@ -450,7 +523,7 @@
+ 	bool committed = false;
+ 
+ 	bool frame_allow_tearing = check_tearing_frame_allow(m);
+-	monitor_stage_ctm(m, state);
++	monitor_stage_ctm(m, state, false);
+ 
+ 	/*
+ 	 * Output state changes such as mode/scale/transform must be committed even
+@@ -511,7 +584,7 @@
  }
  
  bool mango_output_commit(Monitor *m) {
@@ -136,14 +332,17 @@ diff --git a/src/manage/monitor.c b/src/manage/monitor.c
  	bool committed = monitor_commit_ctm_fallback(m, &m->pending);
  	if (committed) {
  		wlr_output_state_finish(&m->pending);
-@@ -873,5 +918,5 @@ void handle_new_output(struct wl_listener *listener, void *data) {
+@@ -874,7 +947,7 @@
+ 
+ 	wlr_scene_output_build_state(m->scene_output, &state, &opts);
  
 -	monitor_stage_ctm(m, &state);
 +	monitor_stage_ctm(m, &state, false);
  	if (!monitor_commit_ctm_fallback(m, &state))
  		mango_error(true, WLR_ERROR, "Failed initial output commit %s",
  					wlr_output->name);
-@@ -1385,8 +1430,8 @@ void output_manager_apply_or_test(struct wlr_output_configuration_v1 *config,
+@@ -1385,11 +1458,11 @@
+ 		}
  
  	apply_or_test:
 +		monitor_stage_ctm(m, &state, test);
@@ -154,18 +353,311 @@ diff --git a/src/manage/monitor.c b/src/manage/monitor.c
 -			ok &= wlr_output_test_state(wlr_output, &state);
 +			ok &= monitor_test_ctm_fallback(m, &state);
  		}
+ 
+ 		/* Don't move monitors if position wouldn't change, this to avoid
 diff --git a/tests/saturation.c b/tests/saturation.c
 --- a/tests/saturation.c
 +++ b/tests/saturation.c
-@@ -10,4 +10,11 @@ static void near(double actual, double expected) {
+@@ -6,7 +6,302 @@
+ 	assert(fabs(actual - expected) < 0.0000001);
  }
  
- int main(void) {
-+	// EBUSY or a failure common to plain/CTM must not latch ctm_failed.
++struct mock_ctm_env {
++	bool commit_original;
++	bool commit_neutral;
++	bool commit_plain;
++	bool test_plain_before;
++	bool test_original;
++	int test_original_errno;
++	bool test_plain_after;
++	bool test_neutral;
++	bool test_plain_fallback;
++	int plain_test_calls;
++	int commit_calls;
++	int test_calls;
++};
++
++static bool mock_commit(void *data, enum mango_ctm_variant variant) {
++	struct mock_ctm_env *env = data;
++	env->commit_calls++;
++	switch (variant) {
++	case MANGO_CTM_VARIANT_ORIGINAL:
++		return env->commit_original;
++	case MANGO_CTM_VARIANT_NEUTRAL:
++		return env->commit_neutral;
++	case MANGO_CTM_VARIANT_PLAIN:
++		return env->commit_plain;
++	}
++	return false;
++}
++
++static bool mock_test(void *data, enum mango_ctm_variant variant,
++		int *error_out) {
++	struct mock_ctm_env *env = data;
++	env->test_calls++;
++	if (error_out)
++		*error_out = 0;
++	switch (variant) {
++	case MANGO_CTM_VARIANT_ORIGINAL:
++		if (!env->test_original && error_out)
++			*error_out = env->test_original_errno;
++		return env->test_original;
++	case MANGO_CTM_VARIANT_NEUTRAL:
++		return env->test_neutral;
++	case MANGO_CTM_VARIANT_PLAIN:
++		env->plain_test_calls++;
++		if (env->plain_test_calls == 1)
++			return env->test_plain_before;
++		if (env->plain_test_calls == 2)
++			return env->test_plain_after;
++		return env->test_plain_fallback;
++	}
++	return false;
++}
++
++static void test_ctm_state_machine(void) {
++	// CTM-01: EBUSY, EAGAIN, EINTR, zero/unknown errno, and failed baselines
++	// must NOT confirm rejection; deterministic errors with bracketed plain
++	// probes confirm rejection.
 +	assert(!mango_ctm_rejection_confirmed(false, false, EINVAL, true));
 +	assert(!mango_ctm_rejection_confirmed(true, false, EBUSY, true));
 +	assert(!mango_ctm_rejection_confirmed(true, false, EAGAIN, true));
++	assert(!mango_ctm_rejection_confirmed(true, false, EINTR, true));
++	assert(!mango_ctm_rejection_confirmed(true, false, 0, true));
++	assert(!mango_ctm_rejection_confirmed(true, false, EIO, true));
++	assert(!mango_ctm_rejection_confirmed(true, false, ENOMEM, true));
++	assert(!mango_ctm_rejection_confirmed(true, false, EACCES, true));
 +	assert(!mango_ctm_rejection_confirmed(true, false, EINVAL, false));
 +	assert(!mango_ctm_rejection_confirmed(true, true, 0, true));
 +	assert(mango_ctm_rejection_confirmed(true, false, EINVAL, true));
++	assert(mango_ctm_rejection_confirmed(true, false, ENOTSUP, true));
++	assert(mango_ctm_rejection_confirmed(true, false, ERANGE, true));
++	assert(mango_ctm_rejection_confirmed(true, false, ENOSYS, true));
++
++	// Non-neutral commit: transient EBUSY must not latch ctm_failed or drop pending.
++	bool pending = true, failed = false;
++	struct mock_ctm_env env = {
++		.commit_original = false,
++		.commit_neutral = true,
++		.commit_plain = true,
++		.test_plain_before = true,
++		.test_original = false,
++		.test_original_errno = EBUSY,
++		.test_plain_after = true,
++	};
++	assert(mango_ctm_run_commit(true, true, false, &pending, &failed,
++		mock_commit, mock_test, &env) == MANGO_CTM_OUTCOME_FAILED);
++	assert(pending && !failed && env.commit_calls == 1);
++
++	// Non-neutral commit: zero/unknown errno must not latch ctm_failed.
++	env = (struct mock_ctm_env){
++		.commit_original = false,
++		.commit_neutral = true,
++		.commit_plain = true,
++		.test_plain_before = true,
++		.test_original = false,
++		.test_original_errno = 0,
++		.test_plain_after = true,
++	};
++	assert(mango_ctm_run_commit(true, true, false, &pending, &failed,
++		mock_commit, mock_test, &env) == MANGO_CTM_OUTCOME_FAILED);
++	assert(pending && !failed && env.commit_calls == 1);
++
++	// Non-neutral commit: confirmed EINVAL rejection -> neutral fallback succeeds.
++	env = (struct mock_ctm_env){
++		.commit_original = false,
++		.commit_neutral = true,
++		.commit_plain = true,
++		.test_plain_before = true,
++		.test_original = false,
++		.test_original_errno = EINVAL,
++		.test_plain_after = true,
++	};
++	assert(mango_ctm_run_commit(true, true, false, &pending, &failed,
++		mock_commit, mock_test, &env) == MANGO_CTM_OUTCOME_FALLBACK_NEUTRAL);
++	assert(!pending && failed && env.commit_calls == 2);
++
++	// Non-neutral commit: confirmed ENOTSUP, neutral fails, plain succeeds -> latch failed.
++	pending = true;
++	failed = false;
++	env = (struct mock_ctm_env){
++		.commit_original = false,
++		.commit_neutral = false,
++		.commit_plain = true,
++		.test_plain_before = true,
++		.test_original = false,
++		.test_original_errno = ENOTSUP,
++		.test_plain_after = true,
++	};
++	assert(mango_ctm_run_commit(true, true, false, &pending, &failed,
++		mock_commit, mock_test, &env) == MANGO_CTM_OUTCOME_FALLBACK_PLAIN_REJECTED);
++	assert(!pending && failed && env.commit_calls == 3);
++
++	// Non-neutral commit: both neutral and plain fallbacks fail -> do not latch failed.
++	pending = true;
++	failed = false;
++	env = (struct mock_ctm_env){
++		.commit_original = false,
++		.commit_neutral = false,
++		.commit_plain = false,
++		.test_plain_before = true,
++		.test_original = false,
++		.test_original_errno = EINVAL,
++		.test_plain_after = true,
++	};
++	assert(mango_ctm_run_commit(true, true, false, &pending, &failed,
++		mock_commit, mock_test, &env) == MANGO_CTM_OUTCOME_FAILED);
++	assert(pending && !failed && env.commit_calls == 3);
++
++	// CTM-03: explicit neutral reset rejected with EINVAL, plain fallback succeeds.
++	// Must preserve usable output, keep pending=true (never falsely claim neutral),
++	// and pause unbounded retries with failed=true until reload/recreation.
++	pending = true;
++	failed = false;
++	env = (struct mock_ctm_env){
++		.commit_original = false,
++		.commit_plain = true,
++		.test_plain_before = true,
++		.test_original = false,
++		.test_original_errno = EINVAL,
++		.test_plain_after = true,
++	};
++	assert(mango_ctm_run_commit(true, false, false, &pending, &failed,
++		mock_commit, mock_test, &env) == MANGO_CTM_OUTCOME_FALLBACK_PLAIN_REJECTED);
++	assert(pending && failed && env.commit_calls == 2);
++
++	// CTM-03: explicit neutral reset fails transiently (EBUSY), plain fallback succeeds.
++	// Must preserve display state, keep pending=true, and NOT latch failed=true.
++	pending = true;
++	failed = false;
++	env = (struct mock_ctm_env){
++		.commit_original = false,
++		.commit_plain = true,
++		.test_plain_before = true,
++		.test_original = false,
++		.test_original_errno = EBUSY,
++		.test_plain_after = true,
++	};
++	assert(mango_ctm_run_commit(true, false, false, &pending, &failed,
++		mock_commit, mock_test, &env) == MANGO_CTM_OUTCOME_FALLBACK_PLAIN_DEFERRED);
++	assert(pending && !failed && env.commit_calls == 2);
++
++	// CTM-03: explicit neutral reset fails and plain fallback also fails.
++	pending = true;
++	failed = false;
++	env = (struct mock_ctm_env){
++		.commit_original = false,
++		.commit_plain = false,
++		.test_plain_before = true,
++		.test_original = false,
++		.test_original_errno = EINVAL,
++		.test_plain_after = true,
++	};
++	assert(mango_ctm_run_commit(true, false, false, &pending, &failed,
++		mock_commit, mock_test, &env) == MANGO_CTM_OUTCOME_FAILED);
++	assert(pending && !failed && env.commit_calls == 2);
++
++	// CTM-03: explicit neutral reset fails alongside broken plain baseline -> no fallback.
++	pending = true;
++	failed = false;
++	env = (struct mock_ctm_env){
++		.commit_original = false,
++		.commit_plain = true,
++		.test_plain_before = false,
++		.test_original = false,
++		.test_original_errno = EINVAL,
++		.test_plain_after = true,
++	};
++	assert(mango_ctm_run_commit(true, false, false, &pending, &failed,
++		mock_commit, mock_test, &env) == MANGO_CTM_OUTCOME_FAILED);
++	assert(pending && !failed && env.commit_calls == 1);
++
++	// CTM-04: TEST_ONLY mirrors apply for non-neutral rejection, neutral reset
++	// fallback, transient failures, and never invokes commit.
++	env = (struct mock_ctm_env){
++		.test_original = false,
++		.test_original_errno = EINVAL,
++		.test_plain_before = true,
++		.test_plain_after = true,
++		.test_neutral = true,
++	};
++	assert(mango_ctm_run_test(true, true, mock_test, &env) ==
++		MANGO_CTM_OUTCOME_FALLBACK_NEUTRAL);
++	assert(env.commit_calls == 0);
++
++	env = (struct mock_ctm_env){
++		.test_original = false,
++		.test_original_errno = EINVAL,
++		.test_plain_before = true,
++		.test_plain_after = true,
++		.test_neutral = false,
++		.test_plain_fallback = true,
++	};
++	assert(mango_ctm_run_test(true, true, mock_test, &env) ==
++		MANGO_CTM_OUTCOME_FALLBACK_PLAIN_REJECTED);
++
++	env = (struct mock_ctm_env){
++		.test_original = false,
++		.test_original_errno = EINVAL,
++		.test_plain_before = true,
++		.test_plain_after = true,
++		.test_neutral = false,
++		.test_plain_fallback = false,
++	};
++	assert(mango_ctm_run_test(true, true, mock_test, &env) ==
++		MANGO_CTM_OUTCOME_FAILED);
++
++	env = (struct mock_ctm_env){
++		.test_original = false,
++		.test_original_errno = EBUSY,
++		.test_plain_before = true,
++		.test_plain_after = true,
++		.test_neutral = true,
++	};
++	assert(mango_ctm_run_test(true, true, mock_test, &env) ==
++		MANGO_CTM_OUTCOME_FAILED);
++
++	env = (struct mock_ctm_env){
++		.test_original = false,
++		.test_original_errno = EINVAL,
++		.test_plain_before = true,
++		.test_plain_after = true,
++		.test_plain_fallback = true,
++	};
++	assert(mango_ctm_run_test(true, false, mock_test, &env) ==
++		MANGO_CTM_OUTCOME_FALLBACK_PLAIN_REJECTED);
++
++	env = (struct mock_ctm_env){
++		.test_original = false,
++		.test_original_errno = EBUSY,
++		.test_plain_before = true,
++		.test_plain_after = true,
++		.test_plain_fallback = true,
++	};
++	assert(mango_ctm_run_test(true, false, mock_test, &env) ==
++		MANGO_CTM_OUTCOME_FALLBACK_PLAIN_DEFERRED);
++
++	env = (struct mock_ctm_env){
++		.test_original = false,
++		.test_original_errno = EINVAL,
++		.test_plain_before = true,
++		.test_plain_after = true,
++		.test_plain_fallback = false,
++	};
++	assert(mango_ctm_run_test(true, false, mock_test, &env) ==
++		MANGO_CTM_OUTCOME_FAILED);
++
++	// Disabling an output keeps/sets ctm_pending=true so re-enabling restores CTM.
++	pending = false;
++	failed = false;
++	env = (struct mock_ctm_env){ .commit_original = true };
++	assert(mango_ctm_run_commit(false, false, true, &pending, &failed,
++		mock_commit, mock_test, &env) == MANGO_CTM_OUTCOME_OK);
++	assert(pending && !failed);
++}
++
+ int main(void) {
++	test_ctm_state_machine();
  	assert(!mango_saturation_allow_tearing(true, true));
+ 	assert(mango_saturation_allow_tearing(true, false));
+ 	assert(!mango_saturation_allow_tearing(false, false));

@@ -17,8 +17,7 @@ Modifications to upstream sources retain their respective licenses:
 | `private-runpath-scenefx.patch` | `MIT` | SceneFX |
 
 Unreleased maintenance patches, if present on the separate candidate branch:
-`mango-maintenance.patch` and `mango-maintenance-stage.patch` are
-`GPL-3.0-or-later`; `wlroots-maintenance.patch` is `MIT`.
+`mango-maintenance.patch` is `GPL-3.0-or-later`; `wlroots-maintenance.patch` is `MIT`.
 The original patch bytes are left intact so their checksums and embedded
 upstream context are preserved.
 
