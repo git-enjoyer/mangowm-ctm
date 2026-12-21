@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 git-enjoyer
 # Private wlroots/SceneFX ABI: never provide or replace the system packages.
 pkgname=mangowm-ctm
-pkgver=0.19.18
+pkgver=0.19.19
 pkgrel=1
 pkgdesc='MangoWM with hardware CRTC saturation and a private graphics stack'
 arch=(x86_64)
@@ -11,7 +11,7 @@ license=(GPL-3.0-or-later MIT)
 depends=(
   bash gawk grep glibc wayland libinput libdrm pixman libxkbcommon pcre2 pango
   cjson libxcb xcb-util-wm xcb-util-renderutil xcb-util-errors
-  libglvnd mesa lcms2 seatd libdisplay-info libliftoff systemd-libs
+  libglvnd mesa lcms2 seatd libdisplay-info.so libliftoff systemd-libs
   cairo glib2 xorg-xwayland
 )
 makedepends=(meson ninja pkgconf gcc wayland-protocols python binutils)
@@ -19,11 +19,10 @@ options=('!lto' '!debug')
 
 _wlr=4748d7d6088bf598e8f0858f128b9d2c99f3f6e0
 _scene=37ccd723bef49e6891156ffafce8f549f01446cc
-_mango=dbd56f0d0026424762b98dd74319a88146303de7
 source=(
   "wlroots-${_wlr}.tar.gz::https://gitlab.freedesktop.org/wlroots/wlroots/-/archive/${_wlr}/wlroots-${_wlr}.tar.gz"
   "scenefx-${_scene}.tar.gz::https://github.com/wlrfx/scenefx/archive/${_scene}.tar.gz"
-  "mango-${_mango}.tar.gz::https://github.com/mangowm/mango/archive/${_mango}.tar.gz"
+  "mango-${pkgver}.tar.gz::https://github.com/mangowm/mango/archive/refs/tags/${pkgver}.tar.gz"
   wlroots-ctm.patch
   wlroots-libinput-1.33.patch
   mango-saturation.patch
@@ -37,7 +36,7 @@ source=(
 sha256sums=(
   e0031fa0b9946f5b91d93065d56005adff0a4a8ac996b7afeb8fe1ed30a207bd
   7f595ead422fa12c1aae2af65402d1cf78ac6a8726cfb5a511b208a788981e13
-  9ec394c24e8a33e29148f15433f8770a46365a1b9082d149125a239e90ca07fd
+  88eca76a93cc7ebea79c636e3692bab98b65dc92c7d72ca7f6c0677d6c662bba
   3ee1b6f700850069005cd3ce65d80e529dce7625799dc8be6cd1556ff2825a44
   fcdfd199e2fbce6bf2b36b29f52fb26daad298285a2c2d7af344fd28dbf58ec2
   232c3c3a53014ca4ae47d57171f52ce4da1690989bc90adcafb8a055336be890
@@ -57,7 +56,7 @@ prepare() {
   cd "$srcdir/scenefx-$_scene"
   patch -Np1 -i "$srcdir/private-runpath-scenefx.patch"
 
-  cd "$srcdir/mango-$_mango"
+  cd "$srcdir/mango-$pkgver"
   patch -Np1 -i "$srcdir/mango-saturation.patch"
   patch -Np1 -i "$srcdir/mango-tearing.patch"
   patch -Np1 -i "$srcdir/private-runpath-mango.patch"
@@ -80,7 +79,7 @@ build() {
   ninja -C "$srcdir/build-scene" -j2
 
   PKG_CONFIG_PATH="$srcdir/build-scene/meson-uninstalled:$srcdir/build-wlr/meson-uninstalled" \
-    meson setup "$srcdir/build-mango" "$srcdir/mango-$_mango" \
+    meson setup "$srcdir/build-mango" "$srcdir/mango-$pkgver" \
       --prefix=/usr --libdir=lib/mangowm-ctm --sysconfdir=/etc \
       -Dbuildtype=debug -Dxwayland=enabled -Dwrap_mode=nodownload -Db_lto=false
   ninja -C "$srcdir/build-mango" -j2
@@ -89,7 +88,7 @@ build() {
 check() {
   meson test -C "$srcdir/build-wlr" --print-errorlogs
   "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror \
-    -I"$srcdir/mango-$_mango/include" "$srcdir/mango-$_mango/tests/saturation.c" \
+    -I"$srcdir/mango-$pkgver/include" "$srcdir/mango-$pkgver/tests/saturation.c" \
     -lm -o "$srcdir/saturation-test"
   "$srcdir/saturation-test"
 }
@@ -124,10 +123,10 @@ package() {
     "$pkgdir/usr/share/licenses/$pkgname/wlroots-LICENSE"
   install -Dm644 "$srcdir/scenefx-$_scene/LICENSE" \
     "$pkgdir/usr/share/licenses/$pkgname/scenefx-LICENSE"
-  install -Dm644 "$srcdir/mango-$_mango/LICENSE" \
+  install -Dm644 "$srcdir/mango-$pkgver/LICENSE" \
     "$pkgdir/usr/share/licenses/$pkgname/mango-LICENSE"
   install -Dm644 "$srcdir/standalone-MIT-LICENSE" \
     "$pkgdir/usr/share/licenses/$pkgname/standalone-MIT-LICENSE"
-  install -Dm644 "$srcdir/mango-$_mango/docs/configuration/monitors.md" \
+  install -Dm644 "$srcdir/mango-$pkgver/docs/configuration/monitors.md" \
     "$pkgdir/usr/share/doc/$pkgname/monitors.md"
 }
