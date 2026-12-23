@@ -1,9 +1,12 @@
 diff --git a/meson.build b/meson.build
+index 4722d56..31d6239 100644
 --- a/meson.build
 +++ b/meson.build
-@@ -136,6 +136,7 @@ executable('mango',
+@@ -137,6 +137,7 @@ executable('mango',
    install : true,
    c_args : c_args,
    link_args : link_args,
 +  install_rpath : '$ORIGIN',
  )
+ 
+ # build mmsg

@@ -1,5 +1,5 @@
 diff --git a/docs/configuration/monitors.md b/docs/configuration/monitors.md
-index a6f4dec7..908d7e67 100644
+index 4bca2e5..e3f4eb5 100644
 --- a/docs/configuration/monitors.md
 +++ b/docs/configuration/monitors.md
 @@ -29,6 +29,7 @@ monitor_rule=name:Values,Parameter:Values,Parameter:Values
@@ -11,10 +11,10 @@ index a6f4dec7..908d7e67 100644
  | `hdr` | integer | 0, 1 | Enable hdr support |
  | `hdr_min_lum` | float | 0.0-10000.0 | Mastering display minimum luminance, cd/m² (0 = unset) |
 diff --git a/include/mango/config/parse.h b/include/mango/config/parse.h
-index d628773c..8cf38eea 100644
+index 5d5d65c..ae9d5dd 100644
 --- a/include/mango/config/parse.h
 +++ b/include/mango/config/parse.h
-@@ -224,6 +224,7 @@ typedef struct {
+@@ -225,6 +225,7 @@ typedef struct {
  	char *make, *model, *serial; // may be NULL
  	int32_t rr;					 // Rotate and flip (assume integer)
  	float scale;				 // Monitor scale factor
@@ -23,10 +23,10 @@ index d628773c..8cf38eea 100644
  	int32_t width, height;		 // Monitor resolution
  	float refresh;				 // Refresh rate
 diff --git a/include/mango/manage/monitor.h b/include/mango/manage/monitor.h
-index 02679629..03c1c9f7 100644
+index a4111f6..e640f05 100644
 --- a/include/mango/manage/monitor.h
 +++ b/include/mango/manage/monitor.h
-@@ -33,6 +33,9 @@ struct Monitor {
+@@ -34,6 +34,9 @@ struct Monitor {
  	struct wlr_output *wlr_output;
  	struct wlr_scene_output *scene_output;
  	struct wlr_output_state pending;
@@ -38,7 +38,7 @@ index 02679629..03c1c9f7 100644
  	struct wl_listener request_state;
 diff --git a/include/mango/manage/saturation.h b/include/mango/manage/saturation.h
 new file mode 100644
-index 00000000..5351e0ab
+index 0000000..5351e0a
 --- /dev/null
 +++ b/include/mango/manage/saturation.h
 @@ -0,0 +1,39 @@
@@ -82,7 +82,7 @@ index 00000000..5351e0ab
 +
 +#endif
 diff --git a/src/config/option_defs.c b/src/config/option_defs.c
-index fe82ec13..b5b46650 100644
+index ece3477..d6676e8 100644
 --- a/src/config/option_defs.c
 +++ b/src/config/option_defs.c
 @@ -30,6 +30,7 @@
@@ -93,7 +93,7 @@ index fe82ec13..b5b46650 100644
  #include "mango/manage/tab.h"
  #include "mango/switcher/switcher.h"
  #include <scenefx/types/wlr_scene.h>
-@@ -1270,6 +1271,7 @@ bool parse_option(Config *config, char *key, char *value, int line_number) {
+@@ -1279,6 +1280,7 @@ bool parse_option(Config *config, char *key, char *value, int line_number) {
  		rule->serial = NULL;
  		rule->rr = 0;
  		rule->scale = 1.0f;
@@ -101,7 +101,7 @@ index fe82ec13..b5b46650 100644
  		rule->x = INT32_MAX;
  		rule->y = INT32_MAX;
  		rule->width = -1;
-@@ -1310,6 +1312,13 @@ bool parse_option(Config *config, char *key, char *value, int line_number) {
+@@ -1319,6 +1321,13 @@ bool parse_option(Config *config, char *key, char *value, int line_number) {
  					rule->rr = CLAMP_INT(atoi(val), 0, 7);
  				} else if (strcmp(key, "scale") == 0) {
  					rule->scale = CLAMP_FLOAT(atof(val), 0.001f, 1000.0f);
@@ -116,7 +116,7 @@ index fe82ec13..b5b46650 100644
  					rule->x = atoi(val);
  				} else if (strcmp(key, "y") == 0) {
 diff --git a/src/config/reapply.c b/src/config/reapply.c
-index 0ee44283..9050596e 100644
+index 68ef866..880f6f1 100644
 --- a/src/config/reapply.c
 +++ b/src/config/reapply.c
 @@ -32,6 +32,7 @@
@@ -127,7 +127,7 @@ index 0ee44283..9050596e 100644
  #include "mango/manage/tab.h"
  #include "mango/switcher/switcher.h"
  #include "mango/workspace_overview/workspace_overview.h"
-@@ -252,9 +253,12 @@ void reapply_monitor_rules(void) {
+@@ -254,9 +255,12 @@ void reapply_monitor_rules(void) {
  
  		if (mr)
  			apply_rule_to_state(m, mr, &m->pending);
@@ -142,7 +142,7 @@ index 0ee44283..9050596e 100644
  		/* Enable the output first so it can safely enter the layout:
  		 * adding a still-disabled output re-enters
 diff --git a/src/manage/monitor.c b/src/manage/monitor.c
-index ece46cd0..c121998f 100644
+index 7f5c228..a4aebf1 100644
 --- a/src/manage/monitor.c
 +++ b/src/manage/monitor.c
 @@ -1,4 +1,5 @@
@@ -210,37 +210,58 @@ index ece46cd0..c121998f 100644
  bool mango_scene_output_commit(struct wlr_scene_output *scene_output,
  							   struct wlr_output_state *state) {
  	struct wlr_output *wlr_output = scene_output->output;
-@@ -398,6 +444,7 @@ bool mango_scene_output_commit(struct wlr_scene_output *scene_output,
+@@ -398,6 +444,10 @@ bool mango_scene_output_commit(struct wlr_scene_output *scene_output,
  	bool committed = false;
  
  	bool frame_allow_tearing = check_tearing_frame_allow(m);
-+	monitor_stage_ctm(m, state);
++	bool ctm_enabled = (state->committed & WLR_OUTPUT_STATE_ENABLED) ?
++		state->enabled : wlr_output->enabled;
++	bool ctm_needs_commit = (state->committed & WLR_OUTPUT_STATE_CTM) ||
++		(ctm_enabled && m->ctm_pending && !m->ctm_failed);
  
  	/*
  	 * Output state changes such as mode/scale/transform must be committed even
-@@ -409,6 +456,7 @@ bool mango_scene_output_commit(struct wlr_scene_output *scene_output,
- 		(WLR_OUTPUT_STATE_MODE | WLR_OUTPUT_STATE_SCALE |
- 		 WLR_OUTPUT_STATE_TRANSFORM | WLR_OUTPUT_STATE_ENABLED |
- 		 WLR_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED |
-+		 WLR_OUTPUT_STATE_CTM |
- 		 WLR_OUTPUT_STATE_IMAGE_DESCRIPTION);
+@@ -405,11 +455,12 @@ bool mango_scene_output_commit(struct wlr_scene_output *scene_output,
+ 	 * wl_output events are not sent.
+ 	 */
+ 	bool state_changed =
+-		state->committed &
+-		(WLR_OUTPUT_STATE_MODE | WLR_OUTPUT_STATE_SCALE |
+-		 WLR_OUTPUT_STATE_TRANSFORM | WLR_OUTPUT_STATE_ENABLED |
+-		 WLR_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED |
+-		 WLR_OUTPUT_STATE_IMAGE_DESCRIPTION);
++		ctm_needs_commit ||
++		(state->committed &
++		 (WLR_OUTPUT_STATE_MODE | WLR_OUTPUT_STATE_SCALE |
++		  WLR_OUTPUT_STATE_TRANSFORM | WLR_OUTPUT_STATE_ENABLED |
++		  WLR_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED |
++		  WLR_OUTPUT_STATE_IMAGE_DESCRIPTION));
  	if (!state_changed && !wlr_scene_output_needs_frame(scene_output))
  		return true;
-@@ -439,11 +487,11 @@ bool mango_scene_output_commit(struct wlr_scene_output *scene_output,
+ 
+@@ -422,6 +473,7 @@ bool mango_scene_output_commit(struct wlr_scene_output *scene_output,
+ 		wlr_output_state_finish(&frame);
+ 		return false;
+ 	}
++	monitor_stage_ctm(m, &frame);
+ 
+ 	// build the state, attaching the scene's Buffer to it
+ 	bool has_img_desc =
+@@ -447,11 +499,11 @@ bool mango_scene_output_commit(struct wlr_scene_output *scene_output,
  	}
  
  	// commit state
--	committed = wlr_output_commit_state(wlr_output, state);
-+	committed = monitor_commit_ctm_fallback(m, state);
- 	if (!committed && state->tearing_page_flip) {
+-	committed = wlr_output_commit_state(wlr_output, &frame);
++	committed = monitor_commit_ctm_fallback(m, &frame);
+ 	if (!committed && frame.tearing_page_flip) {
  		// retry once
- 		state->tearing_page_flip = false;
--		committed = wlr_output_commit_state(wlr_output, state);
-+		committed = monitor_commit_ctm_fallback(m, state);
+ 		frame.tearing_page_flip = false;
+-		committed = wlr_output_commit_state(wlr_output, &frame);
++		committed = monitor_commit_ctm_fallback(m, &frame);
  	}
- 	if (committed) {
- 		if (state == &m->pending) {
-@@ -460,7 +508,8 @@ bool mango_scene_output_commit(struct wlr_scene_output *scene_output,
+ 	wlr_output_state_finish(&frame);
+ 
+@@ -470,7 +522,8 @@ bool mango_scene_output_commit(struct wlr_scene_output *scene_output,
  }
  
  bool mango_output_commit(Monitor *m) {
@@ -250,7 +271,7 @@ index ece46cd0..c121998f 100644
  	if (committed) {
  		wlr_output_state_finish(&m->pending);
  		wlr_output_state_init(&m->pending);
-@@ -612,6 +661,8 @@ bool apply_rule_to_state(Monitor *m, const ConfigMonitorRule *rule,
+@@ -622,6 +675,8 @@ bool apply_rule_to_state(Monitor *m, const ConfigMonitorRule *rule,
  	m->hdr_max_lum = rule->hdr_max_lum;
  	m->hdr_max_avg_lum = rule->hdr_max_avg_lum;
  	m->hdr_force = rule->hdr_force >= 0 ? rule->hdr_force : 0;
@@ -259,7 +280,7 @@ index ece46cd0..c121998f 100644
  	monitor_set_icc(m, rule->icc);
  
  	if (m->hdr_enable && m->icc_transform)
-@@ -691,6 +742,8 @@ void handle_new_output(struct wl_listener *listener, void *data) {
+@@ -703,6 +758,8 @@ void handle_new_output(struct wl_listener *listener, void *data) {
  	m->hdr_max_lum = 0.0f;
  	m->hdr_max_avg_lum = 0.0f;
  	m->hdr_force = false;
@@ -268,7 +289,7 @@ index ece46cd0..c121998f 100644
  
  	m->wlr_output = wlr_output;
  	m->wlr_output->data = m;
-@@ -817,7 +870,10 @@ void handle_new_output(struct wl_listener *listener, void *data) {
+@@ -830,7 +887,10 @@ void handle_new_output(struct wl_listener *listener, void *data) {
  
  	wlr_scene_output_build_state(m->scene_output, &state, &opts);
  
@@ -280,7 +301,7 @@ index ece46cd0..c121998f 100644
  
  	wlr_output_state_finish(&state);
  	wlr_output_state_finish(&pending);
-@@ -1325,8 +1381,12 @@ void output_manager_apply_or_test(struct wlr_output_configuration_v1 *config,
+@@ -1338,8 +1398,12 @@ void output_manager_apply_or_test(struct wlr_output_configuration_v1 *config,
  		}
  
  	apply_or_test:
@@ -297,7 +318,7 @@ index ece46cd0..c121998f 100644
  		 * wlroots marking the output as manually configured.
 diff --git a/tests/saturation.c b/tests/saturation.c
 new file mode 100644
-index 00000000..359189a0
+index 0000000..359189a
 --- /dev/null
 +++ b/tests/saturation.c
 @@ -0,0 +1,49 @@

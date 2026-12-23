@@ -1,5 +1,5 @@
 diff --git a/include/mango/manage/saturation.h b/include/mango/manage/saturation.h
-index 5351e0ab..ea6b4d12 100644
+index 5351e0a..ea6b4d1 100644
 --- a/include/mango/manage/saturation.h
 +++ b/include/mango/manage/saturation.h
 @@ -36,4 +36,9 @@ static inline void mango_saturation_reconfigure(float *desired, bool *pending,
@@ -13,7 +13,7 @@ index 5351e0ab..ea6b4d12 100644
 +
  #endif
 diff --git a/src/manage/monitor.c b/src/manage/monitor.c
-index c121998f..0b44dc2e 100644
+index a4aebf1..0706f47 100644
 --- a/src/manage/monitor.c
 +++ b/src/manage/monitor.c
 @@ -413,6 +413,8 @@ static void monitor_stage_ctm(Monitor *m, struct wlr_output_state *state) {
@@ -38,22 +38,18 @@ index c121998f..0b44dc2e 100644
  	state->committed &= ~WLR_OUTPUT_STATE_CTM;
  	return wlr_output_commit_state(m->wlr_output, state);
  }
-@@ -471,11 +477,8 @@ bool mango_scene_output_commit(struct wlr_scene_output *scene_output,
- 	if (!wlr_scene_output_build_state(scene_output, state, &opts))
+@@ -487,7 +493,8 @@ bool mango_scene_output_commit(struct wlr_scene_output *scene_output,
  		return false;
+ 	}
  
--	if (frame_allow_tearing) {
--		state->tearing_page_flip = true;
--	} else {
--		state->tearing_page_flip = false;
--	}
-+	state->tearing_page_flip = mango_saturation_allow_tearing(
-+		frame_allow_tearing, state->committed & WLR_OUTPUT_STATE_CTM);
+-	frame.tearing_page_flip = frame_allow_tearing;
++	frame.tearing_page_flip = mango_saturation_allow_tearing(
++		frame_allow_tearing, frame.committed & WLR_OUTPUT_STATE_CTM);
  
  	// test whether tearing is supported
- 	if (state->tearing_page_flip == true) {
+ 	if (frame.tearing_page_flip) {
 diff --git a/tests/saturation.c b/tests/saturation.c
-index 359189a0..4ec17503 100644
+index 359189a..4ec1750 100644
 --- a/tests/saturation.c
 +++ b/tests/saturation.c
 @@ -7,6 +7,9 @@ static void near(double actual, double expected) {
