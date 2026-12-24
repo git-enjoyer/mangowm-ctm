@@ -116,7 +116,7 @@ Package removal does not reset display hardware state or edit your configuration
 
 ## Limitations
 
-The historical intermittent DRM atomic `EBUSY` failure is unresolved; the failed request's CTM membership was not traced. Pause-time CRTC-disable diagnostics also occurred with unpatched MangoWM. An active Noctalia Night Light gamma LUT can persist after normal exit; this was reproduced with stock MangoWM and must not be mistaken for a neutral hardware state.
+Pause-time CRTC-disable diagnostics occurred with unpatched MangoWM. An active Noctalia Night Light gamma LUT can persist after normal exit; this was reproduced with stock MangoWM and must not be mistaken for a neutral hardware state.
 
 **Source-reviewed risks, carried over from 0.19.9-1 and not demonstrated runtime failures:** CTM restoration cannot be guaranteed if DRM master access is lost or shutdown cleanup fails. An unrelated atomic commit failure can be misclassified as a CTM rejection, disabling saturation until configuration reload or output recreation. Output-management configuration testing does not stage and fully validate the CTM state later applied. Separate unreleased hardening work addresses these paths but is not included in the 0.19.18-1, 0.19.19-1 or 0.19.20-1 packages.
 
