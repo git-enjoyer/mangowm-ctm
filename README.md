@@ -8,7 +8,7 @@ Per-monitor hardware **saturation / digital vibrance (vibrancy)** for [MangoWM](
 
 ## Visual Preview
 
-![MangoCTM saturation slider demo: 1.0 neutral vs 1.5 vibrant](docs/demo-slider.gif)
+![MangoCTM saturation slider demo: 1.0 neutral vs 2.0 max](docs/demo-slider.gif)
 
 <details>
 <summary>Static 4-level comparison (<code>0.0</code> · <code>1.0</code> · <code>1.5</code> · <code>2.0</code>)</summary>
