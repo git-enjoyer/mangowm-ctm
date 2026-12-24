@@ -2,7 +2,7 @@
 <!-- SPDX-FileCopyrightText: 2026 git-enjoyer -->
 # MangoCTM
 
-MangoCTM is an independent Arch Linux package for [MangoWM](https://github.com/mangowm/mango) with per-monitor hardware saturation. It builds a private, ABI-matched [wlroots](https://gitlab.freedesktop.org/wlroots/wlroots) and [SceneFX](https://github.com/wlrfx/scenefx) stack; it does not replace the system compositor, libraries or default configuration. This project is not endorsed by those upstream projects.
+MangoCTM is an independent Arch Linux package for [MangoWM](https://github.com/mangowm/mango) that adds per-monitor hardware digital vibrance / vibrancy through DRM/KMS CRTC saturation. It builds a private, ABI-matched [wlroots](https://gitlab.freedesktop.org/wlroots/wlroots) and [SceneFX](https://github.com/wlrfx/scenefx) stack; it does not replace the system compositor, libraries or default configuration. This project is not endorsed by those upstream projects.
 
 MangoCTM is a temporary, independent solution for users who need hardware display saturation while equivalent upstream functionality is unavailable. The project is intended to become redundant once suitable native support is available.
 
