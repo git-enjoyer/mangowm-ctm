@@ -26,27 +26,93 @@ The **0.19.20-1 package** passed offline checks on Arch Linux x86_64 with libinp
 
 An **earlier MangoWM 0.19.0 checkpoint**, not a packaged release, was measured with three 40-second `pidstat` samples per setting during the same 640×360/24 fps software-decoded `mpv --vo=wlshm` workload: compositor CPU mean **6.34%** at 1.0 vs **6.20%** at 1.5 (percentage of one CPU); RSS ranges **81,300–81,396 KiB** vs **80,856–81,076 KiB**. The difference is within observed variation. GPU use and packaged-release performance were not measured; no zero-overhead or speedup claim is made.
 
-## Build, use and removal
+## Before you install: backup and rollback
 
-On Arch Linux x86_64, install the `PKGBUILD` dependencies and use `makepkg` **without `-s`** to avoid automatic dependency installation. Upstream sources are pinned in `PKGBUILD` and checked by SHA-256; hashes do not constitute upstream signature verification. The build downloads source archives; none are checked into this repository.
+MangoCTM installs only its own files under `/usr/bin/mango-ctm` and `/usr/lib/mangowm-ctm/`, plus documentation and licenses; it does not replace the stock MangoWM, wlroots or SceneFX packages or edit your configuration. Before trying it:
 
-```sh
-makepkg --verifysource
-makepkg --check             # forces the packaged CTM and saturation regression tests
-# Inspect the archive before installation; installing changes the local package database.
-sudo pacman -U ./mangowm-ctm-0.19.20-1-x86_64.pkg.tar.zst
-mango-ctm --check-private-libs
-```
+1. Back up your existing MangoWM configuration. If it is `~/.config/mango/config.conf`:
 
-Use a **separate** MangoWM configuration and choose the matching output name:
+   ```sh
+   cp -- ~/.config/mango/config.conf ~/.config/mango/config.conf.before-mangowm-ctm
+   ```
 
-```ini
-monitor_rule=name:^LVDS-1$,scale:1,saturation:1.5
-```
+   Adjust the path if your configuration lives elsewhere.
 
-Check it offline with `mango-ctm -c /path/to/your/config.conf -p`, then, from a suitable graphical session/VT, launch `mango-ctm -c /path/to/your/config.conf`. Remove obsolete options such as `drag_tile_small` if the config check reports them as unknown. Do not launch a second compositor on the active seat. Other MangoWM options and `mmsg` remain provided by the normal MangoWM installation. To remove the package, first exit its session normally and make sure no session selector still points to `mango-ctm`, then run `sudo pacman -R mangowm-ctm`. Package removal does not reset display hardware state or edit your configuration.
+2. Keep the stock Mango session selectable in your display manager or greeter. If you added a session entry or changed a greeter setting for MangoCTM, back up that file too.
+
+3. Record your working package set and keep any earlier package archive you may need for rollback:
+
+   ```sh
+   pacman -Q | grep -E '^(mangowm|scenefx|wlroots)' > ~/mangowm-packages.before-mangowm-ctm.txt
+   ```
+
+   Package names may differ if you use VCS packages. Keep the built `mangowm-ctm-*.pkg.tar.zst` archive if you may need to reinstall it later.
+
+4. Make sure you can recover if a test session is unusable: switch to another text VT (often `Ctrl+Alt+F2`) or reboot, then select the stock Mango session.
+
+## Beginner install on Arch Linux
+
+These instructions are for Arch Linux x86_64. MangoCTM is built from source with `makepkg`; no prebuilt package is published here. Run the build as your normal user, not as root.
+
+1. Fully update Arch Linux and install the dependencies explicitly. Do **not** pass `-s` to `makepkg`; this guide installs dependencies with `pacman` instead of letting `makepkg` install them automatically.
+
+   ```sh
+   sudo pacman -Syu --needed base-devel git \
+     bash gawk grep glibc wayland libinput libdrm pixman libxkbcommon pcre2 pango \
+     cjson libxcb xcb-util-wm xcb-util-renderutil xcb-util-errors \
+     libglvnd mesa lcms2 seatd libdisplay-info libliftoff systemd-libs \
+     cairo glib2 xorg-xwayland \
+     meson ninja pkgconf gcc wayland-protocols python binutils
+   ```
+
+2. Clone this repository (or download it and open a terminal in its directory):
+
+   ```sh
+   git clone https://github.com/git-enjoyer/mangowm-ctm.git
+   cd mangowm-ctm
+   ```
+
+3. Download and verify the pinned sources, then build the private stack and package while forcing the CTM and saturation regression tests:
+
+   ```sh
+   makepkg --verifysource
+   makepkg --check
+   ```
+
+   Upstream sources are pinned in `PKGBUILD` and checked by SHA-256; hashes do not constitute upstream signature verification. The build downloads source archives; none are checked into this repository.
+
+4. Inspect the archive, then install it and verify that the private libraries resolve from the package directory:
+
+   ```sh
+   pacman -Qlp ./mangowm-ctm-0.19.20-1-x86_64.pkg.tar.zst
+   # Installing changes the local package database.
+   sudo pacman -U ./mangowm-ctm-0.19.20-1-x86_64.pkg.tar.zst
+   mango-ctm --check-private-libs
+   ```
+
+5. Copy your configuration to a separate file for testing and add a rule using your monitor's actual output name:
+
+   ```sh
+   cp -- ~/.config/mango/config.conf ~/.config/mango/config-ctm.conf
+   ```
+
+   ```ini
+   monitor_rule=name:^LVDS-1$,scale:1,saturation:1.5
+   ```
+
+   Check it offline with `mango-ctm -c ~/.config/mango/config-ctm.conf -p`, then, from a suitable graphical session/VT, launch `mango-ctm -c ~/.config/mango/config-ctm.conf`. Remove obsolete options such as `drag_tile_small` if the config check reports them as unknown. Do not launch a second compositor on the active seat. Other MangoWM options and `mmsg` remain provided by the normal MangoWM installation.
 
 Noctalia can run as usual alongside MangoCTM; its Night Light gamma LUT was observed working at the same time as the vivid CTM. Noctalia Greeter can select a separate MangoCTM session entry, but this repository does **not** install or configure a greeter, a desktop entry, Noctalia settings or a daily config. The earlier greeter preselection was configured locally but its login path was not exercised in the documented deployment test.
+
+## Remove or roll back
+
+To remove the package, first exit its MangoCTM session normally and make sure no session selector or greeter still points to `mango-ctm`, then run:
+
+```sh
+sudo pacman -R mangowm-ctm
+```
+
+Package removal does not reset display hardware state or edit your configuration. Restore your backed-up configuration if needed and select the stock Mango session to return to your previous setup; reboot if the display remains in an unexpected state.
 
 ## Limitations
 
