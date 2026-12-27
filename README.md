@@ -51,8 +51,8 @@ cd mangowm-ctm
 
 makepkg --verifysource
 makepkg --check             # runs wlroots ctm-blobs/ctm-state and MangoWM saturation tests
-pacman -Qlp ./mangowm-ctm-0.19.20-1-x86_64.pkg.tar.zst
-sudo pacman -U ./mangowm-ctm-0.19.20-1-x86_64.pkg.tar.zst
+pacman -Qlp ./mangowm-ctm-0.19.22-1-x86_64.pkg.tar.zst
+sudo pacman -U ./mangowm-ctm-0.19.22-1-x86_64.pkg.tar.zst
 mango-ctm --check-private-libs
 ```
 
@@ -114,6 +114,7 @@ Package removal does not reset display hardware state or edit your configuration
 
 | Package | Upstream Stack | Verified |
 | --- | --- | --- |
+| **0.19.22-1** | MangoWM `0.19.22`, wlroots `0.20.3`, SceneFX `0.5` | Offline Arch `x86_64` build (`libinput 1.33.1`, `libdisplay-info 0.4.0`), 12 SHA-256 checks, zero-fuzz patches, `makepkg --check`, `$ORIGIN` private-lib check. No graphical runtime test. |
 | **0.19.20-1** | MangoWM `0.19.20`, wlroots `0.20.3`, SceneFX `0.5` | Offline Arch `x86_64` build (`libinput 1.33.1`, `libdisplay-info 0.4.0`), 12 SHA-256 checks, zero-fuzz patches, `makepkg --check`, `$ORIGIN` private-lib check. No graphical runtime test. |
 | **0.19.19-1** | MangoWM `0.19.19`, wlroots `0.20.3`, SceneFX `0.5` | Same offline build/checksum/`makepkg --check`/`$ORIGIN` verification. No graphical runtime test. |
 | **0.19.18-1** | MangoWM `0.19.18`, wlroots `0.20.3`, SceneFX `0.5` | Offline checks + Intel HD 4000 (`i915`, 1366×768) smoke test covering saturation transitions, Noctalia Night Light, VT returns, DRM readbacks, and normal exit. A separate rebuild against `libdisplay-info 0.4.0` passed checks and login, without separate saturation/Night Light verification. |
@@ -127,14 +128,14 @@ An earlier `0.19.0` checkpoint (not packaged) measured 3×40 s `pidstat` samples
 
 - **Hardware/OS scope:** Tested only on Intel HD Graphics 4000 (`i915`) on Arch Linux `x86_64`. Other GPUs, outputs, kernels, distros and rolling-release dependency versions are untested.
 - **Display caveats:** Pause-time CRTC-disable diagnostics occurred with unpatched MangoWM. An active Noctalia Night Light gamma LUT can persist after normal exit (also reproduced with stock MangoWM), so the display must not be assumed neutral.
-- **Source-reviewed risks (not runtime failures, carried over from 0.19.9-1):** CTM restoration cannot be guaranteed if DRM master access is lost or shutdown cleanup fails. An unrelated atomic commit failure can be misclassified as a CTM rejection, disabling saturation until configuration reload or output recreation. Output-management configuration testing does not stage and fully validate the CTM state later applied. Separate unreleased hardening work addresses these paths but is not included in the 0.19.18-1, 0.19.19-1 or 0.19.20-1 packages.
+- **Source-reviewed risks (not runtime failures, carried over from 0.19.9-1):** CTM restoration cannot be guaranteed if DRM master access is lost or shutdown cleanup fails. An unrelated atomic commit failure can be misclassified as a CTM rejection, disabling saturation until configuration reload or output recreation. Output-management configuration testing does not stage and fully validate the CTM state later applied. Separate unreleased hardening work addresses these paths but is not included in the 0.19.18-1, 0.19.19-1, 0.19.20-1 or 0.19.22-1 packages.
 - **Rolling ABI note:** The package records the `libdisplay-info` shared-library ABI found at build time. Pacman may block an incompatible upgrade until MangoCTM is rebuilt against the new library; rebuild the full private stack in a fully updated environment and check it before installing. Other system-library ABIs are not tracked. Do not work around missing libraries by symlinking different SONAME versions or forcing a partial upgrade.
 
 ---
 
 ## Pinned Sources & Licensing
 
-- **Sources:** MangoWM `0.19.20` (upstream release tag archive, commit `a1b6ffad602decd05ee7b7766db748575df64c5c`), wlroots `0.20.3` (`4748d7d6088bf598e8f0858f128b9d2c99f3f6e0`), SceneFX `0.5` (`37ccd723bef49e6891156ffafce8f549f01446cc`). `wlroots-libinput-1.33.patch` backports upstream wlroots `34faf7a8f48513729856b505324b9dcefc5247c9` for libinput 1.33 compatibility.
+- **Sources:** MangoWM `0.19.22` (upstream release tag archive, commit `726a407768458af50c4f9c7e0c546375ac0574f0`), wlroots `0.20.3` (`4748d7d6088bf598e8f0858f128b9d2c99f3f6e0`), SceneFX `0.5` (`37ccd723bef49e6891156ffafce8f549f01446cc`). `wlroots-libinput-1.33.patch` backports upstream wlroots `34faf7a8f48513729856b505324b9dcefc5247c9` for libinput 1.33 compatibility.
 - **Tests:** The packaging patches add CTM and saturation behavior plus regression tests for CTM state/blob lifecycle and saturation, which `PKGBUILD`'s `check()` runs.
 - **Private RUNPATH:** `scrub-unused-rpath.py` clears Meson's leftover build-tree string from an unused `.dynstr` slot after stripping, checks that the old path is confined to the expected slot and aborts on unexpected layouts, keeping `$ORIGIN` as the sole live `RUNPATH` without adding a global loader path or running against installed binaries.
 - **Licenses:** MangoWM is `GPL-3.0-or-later`; wlroots and SceneFX are `MIT`. Their upstream license texts are preserved in `licenses/` and installed under `/usr/share/licenses/mangowm-ctm/`. See [LICENSING.md](LICENSING.md) for the licenses applying to original MangoCTM files and patches; this does not relicense upstream code.

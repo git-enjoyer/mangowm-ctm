@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 git-enjoyer
 # Private wlroots/SceneFX ABI: never provide or replace the system packages.
 pkgname=mangowm-ctm
-pkgver=0.19.20
+pkgver=0.19.22
 pkgrel=1
 pkgdesc='MangoWM with hardware CRTC saturation and a private graphics stack'
 arch=(x86_64)
@@ -18,6 +18,7 @@ makedepends=(meson ninja pkgconf gcc wayland-protocols python binutils)
 options=('!lto' '!debug')
 
 _wlr=4748d7d6088bf598e8f0858f128b9d2c99f3f6e0
+_wlrver=0.20.3
 _scene=37ccd723bef49e6891156ffafce8f549f01446cc
 source=(
   "wlroots-${_wlr}.tar.gz::https://gitlab.freedesktop.org/wlroots/wlroots/-/archive/${_wlr}/wlroots-${_wlr}.tar.gz"
@@ -34,14 +35,14 @@ source=(
   standalone-MIT-LICENSE
 )
 sha256sums=(
-  e0031fa0b9946f5b91d93065d56005adff0a4a8ac996b7afeb8fe1ed30a207bd
+  5824878b5fde4092656406ff9aa95057329ad4ab62b8e3b346e7afbe6137379f
   7f595ead422fa12c1aae2af65402d1cf78ac6a8726cfb5a511b208a788981e13
-  b294aea6e1cb95a3c5e6f1cfee1202d0067d380f6ab4ce3374d45fe16721e1d0
+  bddd349c6f9aa48428793a186b1d99250b0eb9d407b2c803e38f5d5e3348e9bc
   3ee1b6f700850069005cd3ce65d80e529dce7625799dc8be6cd1556ff2825a44
   fcdfd199e2fbce6bf2b36b29f52fb26daad298285a2c2d7af344fd28dbf58ec2
-  b4de8fbff1a11a511c44cfd3fa1ca3434fe4434296c5650ada5212093aeceaed
-  f18452802804a84aa2a05533e1fbe73aae5154f13e399ebc694e70462e5d894f
-  e3a53a4c7fe313e67b8a2744cdab17c87487ba5c562cb864679d2959ffacd0e4
+  9059abc2da18eb7a6c974bf165c69cde7f6449d7385ccb455d9900a47840f448
+  8f625379e4e2bc1f54e725126c0d236bb2f8db058a228165a002f5e8be8a957c
+  8b7efc07eed59e93744069e4ba12e91ccbcd549b11a6b798ef49abef0b40e26d
   1d1a09454de4f3e84ded5b8f1a6753348f47000f2710a5f6848321f7094942a7
   24a44e93c8e0d981184d9a50239bddfc042c51c2e6a39bcda86f5c46660c3c11
   c692f1734567e00ecb49dd6dd16ab5ad98c8ffdec2661d0c38b499ec0aecd411
@@ -49,7 +50,7 @@ sha256sums=(
 )
 
 prepare() {
-  cd "$srcdir/wlroots-$_wlr"
+  cd "$srcdir/wlroots-$_wlrver"
   patch -Np1 -i "$srcdir/wlroots-ctm.patch"
   patch -Np1 -i "$srcdir/wlroots-libinput-1.33.patch"
 
@@ -65,7 +66,7 @@ prepare() {
 build() {
   # Match the validated stack: debug, GLES2 auto (no usable Vulkan here),
   # color management enabled for SceneFX, Xwayland enabled for MangoWM.
-  meson setup "$srcdir/build-wlr" "$srcdir/wlroots-$_wlr" \
+  meson setup "$srcdir/build-wlr" "$srcdir/wlroots-$_wlrver" \
     --prefix=/usr --libdir=lib/mangowm-ctm -Dbuildtype=debug \
     -Dexamples=false -Dctm-tests=true -Dcolor-management=auto \
     -Dwrap_mode=nodownload -Db_lto=false
@@ -119,7 +120,7 @@ package() {
     "$pkgdir/usr/lib/mangowm-ctm/libscenefx-0.5.so" \
     "$srcdir" "$srcdir/old-rpath.dynstr"
 
-  install -Dm644 "$srcdir/wlroots-$_wlr/LICENSE" \
+  install -Dm644 "$srcdir/wlroots-$_wlrver/LICENSE" \
     "$pkgdir/usr/share/licenses/$pkgname/wlroots-LICENSE"
   install -Dm644 "$srcdir/scenefx-$_scene/LICENSE" \
     "$pkgdir/usr/share/licenses/$pkgname/scenefx-LICENSE"

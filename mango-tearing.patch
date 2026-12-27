@@ -13,7 +13,7 @@ index 5351e0a..ea6b4d1 100644
 +
  #endif
 diff --git a/src/manage/monitor.c b/src/manage/monitor.c
-index a4aebf1..0706f47 100644
+index eb0e9e4..2768b28 100644
 --- a/src/manage/monitor.c
 +++ b/src/manage/monitor.c
 @@ -413,6 +413,8 @@ static void monitor_stage_ctm(Monitor *m, struct wlr_output_state *state) {

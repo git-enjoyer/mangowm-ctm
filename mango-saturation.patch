@@ -142,7 +142,7 @@ index 68ef866..880f6f1 100644
  		/* Enable the output first so it can safely enter the layout:
  		 * adding a still-disabled output re-enters
 diff --git a/src/manage/monitor.c b/src/manage/monitor.c
-index 7f5c228..a4aebf1 100644
+index dfd9f57..eb0e9e4 100644
 --- a/src/manage/monitor.c
 +++ b/src/manage/monitor.c
 @@ -1,4 +1,5 @@
@@ -301,7 +301,7 @@ index 7f5c228..a4aebf1 100644
  
  	wlr_output_state_finish(&state);
  	wlr_output_state_finish(&pending);
-@@ -1338,8 +1398,12 @@ void output_manager_apply_or_test(struct wlr_output_configuration_v1 *config,
+@@ -1340,8 +1400,12 @@ void output_manager_apply_or_test(struct wlr_output_configuration_v1 *config,
  		}
  
  	apply_or_test:

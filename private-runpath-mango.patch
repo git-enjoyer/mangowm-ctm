@@ -1,5 +1,5 @@
 diff --git a/meson.build b/meson.build
-index 4722d56..31d6239 100644
+index b077698..6627eea 100644
 --- a/meson.build
 +++ b/meson.build
 @@ -137,6 +137,7 @@ executable('mango',
