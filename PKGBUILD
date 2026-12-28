@@ -3,7 +3,7 @@
 # Private wlroots/SceneFX ABI: never provide or replace the system packages.
 pkgname=mangowm-ctm
 pkgver=0.19.22
-pkgrel=1
+pkgrel=2
 pkgdesc='MangoWM with hardware CRTC saturation and a private graphics stack'
 arch=(x86_64)
 url='https://github.com/git-enjoyer/mangowm-ctm'
@@ -28,6 +28,8 @@ source=(
   wlroots-libinput-1.33.patch
   mango-saturation.patch
   mango-tearing.patch
+  mango-reliability.patch
+  check-reliability.py
   private-runpath-mango.patch
   private-runpath-scenefx.patch
   mango-ctm
@@ -42,10 +44,12 @@ sha256sums=(
   fcdfd199e2fbce6bf2b36b29f52fb26daad298285a2c2d7af344fd28dbf58ec2
   9059abc2da18eb7a6c974bf165c69cde7f6449d7385ccb455d9900a47840f448
   8f625379e4e2bc1f54e725126c0d236bb2f8db058a228165a002f5e8be8a957c
+  58e4dd8f357b29c27e9e71de9846c9b46c7decc876bae53d66179416f1568a57
+  745e909d6032ccd68b8b8fdb44be0e5b754f8e67272c699de0673e0f814bf015
   8b7efc07eed59e93744069e4ba12e91ccbcd549b11a6b798ef49abef0b40e26d
-  1d1a09454de4f3e84ded5b8f1a6753348f47000f2710a5f6848321f7094942a7
+  b5f5918294296d3ecf984703b2f30a47845fa4d3682e5f4b6677ac0e20d151e1
   24a44e93c8e0d981184d9a50239bddfc042c51c2e6a39bcda86f5c46660c3c11
-  c692f1734567e00ecb49dd6dd16ab5ad98c8ffdec2661d0c38b499ec0aecd411
+  8db71ef8d88958622d8f2ec7caeee2d9b262479b80ec755117f70a8c433d5560
   d10dbca37a380025236679976141f2ed1b18eec42617e459241c4220d1126868
 )
 
@@ -60,6 +64,7 @@ prepare() {
   cd "$srcdir/mango-$pkgver"
   patch -Np1 -i "$srcdir/mango-saturation.patch"
   patch -Np1 -i "$srcdir/mango-tearing.patch"
+  patch -Np1 -i "$srcdir/mango-reliability.patch"
   patch -Np1 -i "$srcdir/private-runpath-mango.patch"
 }
 
@@ -92,6 +97,7 @@ check() {
     -I"$srcdir/mango-$pkgver/include" "$srcdir/mango-$pkgver/tests/saturation.c" \
     -lm -o "$srcdir/saturation-test"
   "$srcdir/saturation-test"
+  python "$srcdir/check-reliability.py" "$srcdir/mango-$pkgver"
 }
 
 package() {

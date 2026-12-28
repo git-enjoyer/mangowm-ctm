@@ -6,12 +6,13 @@
 Meson changes the RUNPATH to $ORIGIN but leaves the old, no-longer-referenced
 build-tree string in .dynstr. Do not change any dynamic string offsets.
 """
+import os
 import pathlib
 import subprocess
 import sys
 
 binary, srcdir, scratch = map(pathlib.Path, sys.argv[1:])
-dynamic = subprocess.check_output(["readelf", "-d", str(binary)], text=True)
+dynamic = subprocess.check_output(["readelf", "-d", str(binary)], text=True, env={**os.environ, "LC_ALL": "C"})
 runpaths = [line for line in dynamic.splitlines() if "(RUNPATH)" in line]
 if len(runpaths) != 1 or "[$ORIGIN]" not in runpaths[0]:
     raise SystemExit(f"unexpected RUNPATH in {binary}: {runpaths}")
@@ -35,13 +36,26 @@ if needle in data and needle not in old:
     raise SystemExit(f"build path is not confined to stale RPATH in {binary}")
 # The new $ORIGIN and its NUL replace the first bytes of the old RPATH.
 # Even a single build-tree path can leave a visible truncated suffix here.
-old_suffix = needle[len(b"$ORIGIN\0") :]
-if old_suffix in old:
-    # readelf above confirms that no live dynamic entry refers to it.
+# Include the build subdirectory before slicing. A short srcdir on its
+# own can yield an empty suffix (which matches every string).
+prefix = len(b"$ORIGIN\0")
+paths = [os.fsencode(srcdir / name) for name in ("build-wlr", "build-scene")]
+suffixes = tuple(path[prefix:] for path in paths)
+# Meson can also place relative entries before the absolute build paths.
+# Require a complete path component or a truncated first component.
+components = old.split(b":")
+def matches(component, path):
+    return component == path or component.startswith(path + b"/")
+
+stale = any(matches(components[0], suffix) for suffix in suffixes) or any(
+    matches(component, path) for component in components for path in paths
+)
+if stale:
     scratch.write_bytes(data[:old_start] + b"\0" * len(old) + data[old_end:])
     subprocess.run(
         ["objcopy", "--update-section", f".dynstr={scratch}", str(binary)],
         check=True,
     )
-if needle in binary.read_bytes() or old_suffix in binary.read_bytes():
+result = binary.read_bytes()
+if needle in result or any(suffix in result for suffix in suffixes):
     raise SystemExit(f"unexpected live source-directory reference in {binary}")

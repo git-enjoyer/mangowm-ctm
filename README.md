@@ -28,6 +28,7 @@ Per-monitor hardware **saturation / digital vibrance (vibrancy)** for [MangoWM](
 - **Hardware display processing**, not a per-frame pixel shader—so **Gamma LUTs remain free for Night Light** (e.g., Noctalia / `wlsunset`).
 - Requires an atomic DRM backend and a CRTC exposing `CTM` (unsupported/non-DRM outputs stay neutral).
 - Before launching MangoWM, `mango-ctm` verifies that both private libraries resolve from the package directory.
+- In **0.19.22-2**, the last matching monitor rule wins at startup, hotplug and reload. Put broad rules before specific ones. Each match selects one complete rule, so repeat any settings you want to keep.
 - Starting with **0.19.20-1**, scene commits stage CTM on MangoWM's per-frame copy of output state (so a failed frame build cannot leak `WLR_OUTPUT_STATE_CTM` into `m->pending`) and disable tearing on frames carrying a CTM change.
 
 ---
@@ -51,8 +52,8 @@ cd mangowm-ctm
 
 makepkg --verifysource
 makepkg --check             # runs wlroots ctm-blobs/ctm-state and MangoWM saturation tests
-pacman -Qlp ./mangowm-ctm-0.19.22-1-x86_64.pkg.tar.zst
-sudo pacman -U ./mangowm-ctm-0.19.22-1-x86_64.pkg.tar.zst
+pacman -Qlp ./mangowm-ctm-0.19.22-2-x86_64.pkg.tar.zst
+sudo pacman -U ./mangowm-ctm-0.19.22-2-x86_64.pkg.tar.zst
 mango-ctm --check-private-libs
 ```
 
@@ -114,6 +115,7 @@ Package removal does not reset display hardware state or edit your configuration
 
 | Package | Upstream Stack | Verified |
 | --- | --- | --- |
+| **0.19.22-2** | Same upstream versions as 0.19.22-1 | Candidate. Offline helper and ELF tests only. Full Arch build and graphical tests pending. |
 | **0.19.22-1** | MangoWM `0.19.22`, wlroots `0.20.3`, SceneFX `0.5` | Offline Arch `x86_64` build (`libinput 1.33.1`, `libdisplay-info 0.4.0`), 12 SHA-256 checks, zero-fuzz patches, `makepkg --check`, `$ORIGIN` private-lib check. No graphical runtime test. |
 | **0.19.20-1** | MangoWM `0.19.20`, wlroots `0.20.3`, SceneFX `0.5` | Offline Arch `x86_64` build (`libinput 1.33.1`, `libdisplay-info 0.4.0`), 12 SHA-256 checks, zero-fuzz patches, `makepkg --check`, `$ORIGIN` private-lib check. No graphical runtime test. |
 | **0.19.19-1** | MangoWM `0.19.19`, wlroots `0.20.3`, SceneFX `0.5` | Same offline build/checksum/`makepkg --check`/`$ORIGIN` verification. No graphical runtime test. |
@@ -128,7 +130,8 @@ An earlier `0.19.0` checkpoint (not packaged) measured 3×40 s `pidstat` samples
 
 - **Hardware/OS scope:** Tested only on Intel HD Graphics 4000 (`i915`) on Arch Linux `x86_64`. Other GPUs, outputs, kernels, distros and rolling-release dependency versions are untested.
 - **Display caveats:** Pause-time CRTC-disable diagnostics occurred with unpatched MangoWM. An active Noctalia Night Light gamma LUT can persist after normal exit (also reproduced with stock MangoWM), so the display must not be assumed neutral.
-- **Source-reviewed risks (not runtime failures, carried over from 0.19.9-1):** CTM restoration cannot be guaranteed if DRM master access is lost or shutdown cleanup fails. An unrelated atomic commit failure can be misclassified as a CTM rejection, disabling saturation until configuration reload or output recreation. Output-management configuration testing does not stage and fully validate the CTM state later applied. Separate unreleased hardening work addresses these paths but is not included in the 0.19.18-1, 0.19.19-1, 0.19.20-1 or 0.19.22-1 packages.
+- **CTM retries in 0.19.22-2** — If a combined commit fails but a commit without the CTM change succeeds, Mango schedules up to two more frames to retry. On exhaustion it attempts a neutral reset for a non-neutral request. If only a plain commit works, the hardware CTM remains unknown. Reload the config or disable and re-enable the output to try again. A completely failed commit leaves the request pending. Repeated transient errors can still exhaust the budget.
+- **Output management** — Testing checks the requested pending CTM directly. Applying may recover through a fallback. A successful apply alone does not establish hardware saturation. Shutdown restoration still depends on DRM master access and successful cleanup.
 - **Rolling ABI note:** The package records the `libdisplay-info` shared-library ABI found at build time. Pacman may block an incompatible upgrade until MangoCTM is rebuilt against the new library; rebuild the full private stack in a fully updated environment and check it before installing. Other system-library ABIs are not tracked. Do not work around missing libraries by symlinking different SONAME versions or forcing a partial upgrade.
 
 ---
