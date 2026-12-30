@@ -11,7 +11,7 @@ index 4bca2e5..e3f4eb5 100644
  | `hdr` | integer | 0, 1 | Enable hdr support |
  | `hdr_min_lum` | float | 0.0-10000.0 | Mastering display minimum luminance, cd/m² (0 = unset) |
 diff --git a/include/mango/config/parse.h b/include/mango/config/parse.h
-index 5d5d65c..ae9d5dd 100644
+index 3bc2281..085b723 100644
 --- a/include/mango/config/parse.h
 +++ b/include/mango/config/parse.h
 @@ -225,6 +225,7 @@ typedef struct {
@@ -116,10 +116,10 @@ index ece3477..d6676e8 100644
  					rule->x = atoi(val);
  				} else if (strcmp(key, "y") == 0) {
 diff --git a/src/config/reapply.c b/src/config/reapply.c
-index 68ef866..880f6f1 100644
+index ecd5985..c1323c0 100644
 --- a/src/config/reapply.c
 +++ b/src/config/reapply.c
-@@ -32,6 +32,7 @@
+@@ -33,6 +33,7 @@
  #include "mango/manage/layer.h"
  #include "mango/manage/misc.h"
  #include "mango/manage/monitor.h"
@@ -127,7 +127,7 @@ index 68ef866..880f6f1 100644
  #include "mango/manage/tab.h"
  #include "mango/switcher/switcher.h"
  #include "mango/workspace_overview/workspace_overview.h"
-@@ -254,9 +255,12 @@ void reapply_monitor_rules(void) {
+@@ -279,9 +280,12 @@ void reapply_monitor_rules(void) {
  
  		if (mr)
  			apply_rule_to_state(m, mr, &m->pending);

@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 git-enjoyer
 # Private wlroots/SceneFX ABI: never provide or replace the system packages.
 pkgname=mangowm-ctm
-pkgver=0.19.22
+pkgver=0.19.23
 pkgrel=1
 pkgdesc='MangoWM with hardware CRTC saturation and a private graphics stack'
 arch=(x86_64)
@@ -37,12 +37,12 @@ source=(
 sha256sums=(
   5824878b5fde4092656406ff9aa95057329ad4ab62b8e3b346e7afbe6137379f
   7f595ead422fa12c1aae2af65402d1cf78ac6a8726cfb5a511b208a788981e13
-  bddd349c6f9aa48428793a186b1d99250b0eb9d407b2c803e38f5d5e3348e9bc
+  9de70daf5bf9417eed67ec283571b3f0ace67e44f77ba9ae494bd4b9ed925a1a
   3ee1b6f700850069005cd3ce65d80e529dce7625799dc8be6cd1556ff2825a44
   fcdfd199e2fbce6bf2b36b29f52fb26daad298285a2c2d7af344fd28dbf58ec2
-  9059abc2da18eb7a6c974bf165c69cde7f6449d7385ccb455d9900a47840f448
+  01ddf53cc467aa8b68c80e6684f97b9172b354d960a67a8e32434ce9d200fac0
   8f625379e4e2bc1f54e725126c0d236bb2f8db058a228165a002f5e8be8a957c
-  8b7efc07eed59e93744069e4ba12e91ccbcd549b11a6b798ef49abef0b40e26d
+  a15a53fa36a709fdc2a1b547bceac27ed26e5d154e9849fa96f9b2cd9b1b78d3
   1d1a09454de4f3e84ded5b8f1a6753348f47000f2710a5f6848321f7094942a7
   24a44e93c8e0d981184d9a50239bddfc042c51c2e6a39bcda86f5c46660c3c11
   c692f1734567e00ecb49dd6dd16ab5ad98c8ffdec2661d0c38b499ec0aecd411
