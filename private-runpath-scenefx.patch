@@ -1,4 +1,5 @@
 diff --git a/meson.build b/meson.build
+index 5422a96..9df0e66 100644
 --- a/meson.build
 +++ b/meson.build
 @@ -184,6 +184,7 @@ lib_scenefx = library(
@@ -7,3 +8,5 @@ diff --git a/meson.build b/meson.build
  	install: true,
 +	install_rpath: '$ORIGIN',
  )
+ 
+ 

@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 git-enjoyer
+name: Offline Build & Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-checksums:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell syntax and lint
+        run: |
+          bash -n PKGBUILD mango-ctm
+          shellcheck mango-ctm
+      - name: Verify local PKGBUILD SHA-256 checksums
+        run: |
+          python3 - <<'EOF'
+          import hashlib, pathlib, subprocess
+
+          out = subprocess.check_output(
+              ["bash", "-c", "source PKGBUILD; for i in \"${!source[@]}\"; do printf '%s\\t%s\\n' \"${source[$i]}\" \"${sha256sums[$i]}\"; done"],
+              text=True,
+          )
+          checked = 0
+          for line in out.splitlines():
+              src, expected = line.split("\t", 1)
+              if "::" in src or "://" in src:
+                  continue
+              actual = hashlib.sha256(pathlib.Path(src).read_bytes()).hexdigest()
+              assert actual == expected, f"checksum mismatch for {src}: {actual} != {expected}"
+              checked += 1
+          print(f"Verified {checked} local source checksums")
+          EOF
+
+  arch-makepkg:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Arch build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed \
+            bash gawk grep glibc wayland libinput libdrm pixman libxkbcommon pcre2 pango \
+            cjson libxcb xcb-util-wm xcb-util-renderutil xcb-util-errors \
+            libglvnd mesa lcms2 seatd libdisplay-info libliftoff systemd-libs \
+            cairo glib2 xorg-xwayland \
+            meson ninja pkgconf gcc wayland-protocols python binutils
+      - name: Build and verify package as non-root user
+        run: |
+          useradd -m builder
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+          su - builder -c "cd '$GITHUB_WORKSPACE' && MANGOWM_CTM_JOBS=2 makepkg --verifysource && MANGOWM_CTM_JOBS=2 makepkg --check"
+          pacman -Qlp "$GITHUB_WORKSPACE"/mangowm-ctm-*.pkg.tar.*

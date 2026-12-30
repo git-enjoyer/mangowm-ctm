@@ -14,19 +14,25 @@ mango=$private/mango
 wlroots=$private/libwlroots-0.20.so
 scenefx=$private/libscenefx-0.5.so
 
-if [[ ! -x $mango || ! -f $wlroots || ! -f $scenefx || ! -x $loader ]]; then
-	echo 'mango-ctm: missing private executable, library or loader' >&2
+if [[ ! -d $private || ! -x $mango || ! -f $wlroots || ! -f $scenefx || ! -x $loader ]]; then
+	echo 'mango-ctm: missing private directory, executable, library or loader' >&2
 	exit 1
 fi
-if [[ -L $mango || -L $wlroots || -L $scenefx ]]; then
+if [[ -L $private || -L $mango || -L $wlroots || -L $scenefx ]]; then
 	echo 'mango-ctm: refusing symlinks in the private graphics stack' >&2
 	exit 1
 fi
 
-resolved=$("$loader" --list "$mango") || {
+resolved=$(LC_ALL=C "$loader" --list "$mango") || {
 	echo 'mango-ctm: dependency resolution failed' >&2
 	exit 1
 }
+if grep -Fq '=> not found' <<< "$resolved"; then
+	echo 'mango-ctm: missing shared library dependency (rebuild against updated system libs)' >&2
+	grep -F '=> not found' <<< "$resolved" >&2 || :
+	exit 1
+fi
+
 actual_wlr=$(awk '$1 == "libwlroots-0.20.so" && $2 == "=>" {print $3}' <<< "$resolved")
 actual_scene=$(awk '$1 == "libscenefx-0.5.so" && $2 == "=>" {print $3}' <<< "$resolved")
 if [[ $actual_wlr != "$wlroots" || $actual_scene != "$scenefx" ]]; then
@@ -41,4 +47,4 @@ if [[ ${1:-} == --check-private-libs ]]; then
 	exit 0
 fi
 
-exec "$loader" "$mango" "$@"
+exec "$mango" "$@"

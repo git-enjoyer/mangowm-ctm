@@ -23,12 +23,17 @@ Per-monitor hardware **saturation / digital vibrance (vibrancy)** for [MangoWM](
 
 ## How It Works
 
-- `monitor_rule` adds `saturation:0.0`–`2.0` (`0.0` grayscale, `1.0` neutral/default, `1.5` vibrant, `2.0` max).
+- `monitor_rule` adds `saturation:0.0`–`2.0` (`0.0` grayscale, `1.0` neutral/default, `1.5` vibrant, `2.0` max), parsed with a strict locale-independent ASCII decimal parser.
 - MangoWM computes a Rec.709 luminance-based 3×3 matrix; the patched private wlroots DRM backend programs the atomic KMS CRTC **CTM** property (`1.0` clears the blob).
 - **Hardware display processing**, not a per-frame pixel shader—so **Gamma LUTs remain free for Night Light** (e.g., Noctalia / `wlsunset`).
 - Requires an atomic DRM backend and a CRTC exposing `CTM` (unsupported/non-DRM outputs stay neutral).
-- Before launching MangoWM, `mango-ctm` verifies that both private libraries resolve from the package directory.
-- Starting with **0.19.20-1**, scene commits stage CTM on MangoWM's per-frame copy of output state (so a failed frame build cannot leak `WLR_OUTPUT_STATE_CTM` into `m->pending`) and disable tearing on frames carrying a CTM change.
+- Before launching MangoWM, `mango-ctm` verifies that both private libraries resolve from `/usr/lib/mangowm-ctm` with no missing system dependencies, then executes `/usr/lib/mangowm-ctm/mango` directly.
+- Starting with **0.19.23-2**:
+  - The **last matching complete `monitor_rule`** wins consistently at startup, hotplug, and reload (place broad rules before specific ones and repeat any settings you want to keep).
+  - Scene and direct commits stage CTM on per-attempt state without mutating `m->pending`, disable tearing on frames carrying a CTM change, and use a bounded 2-frame retry budget before neutral fallback.
+  - Output-management `TEST_ONLY` stages pending CTM before adaptive-sync probing without mutating monitor/layout state.
+  - DRM shutdown cleanup normalizes libdrm error codes, retries transient `EBUSY`/`EINTR` up to 2 times while DRM master is held, and verifies neutral CRTC readback.
+  - Builds use Meson `debugoptimized` (`-O2`, stripped by `makepkg`); pass `MANGOWM_CTM_JOBS=<n>` to adjust build parallelism (default `2`) or `MANGOWM_CTM_BUILDTYPE=debug` for baseline A/B comparisons.
 
 ---
 
@@ -50,9 +55,9 @@ git clone https://github.com/git-enjoyer/mangowm-ctm.git
 cd mangowm-ctm
 
 makepkg --verifysource
-makepkg --check             # runs wlroots ctm-blobs/ctm-state and MangoWM saturation tests
-pacman -Qlp ./mangowm-ctm-0.19.23-1-x86_64.pkg.tar.zst
-sudo pacman -U ./mangowm-ctm-0.19.23-1-x86_64.pkg.tar.zst
+makepkg --check             # runs wlroots ctm-blobs/ctm-state, MangoWM saturation, policy & ELF tests
+pacman -Qlp ./mangowm-ctm-0.19.23-2-x86_64.pkg.tar.zst
+sudo pacman -U ./mangowm-ctm-0.19.23-2-x86_64.pkg.tar.zst
 mango-ctm --check-private-libs
 ```
 
@@ -114,6 +119,7 @@ Package removal does not reset display hardware state or edit your configuration
 
 | Package | Upstream Stack | Verified |
 | --- | --- | --- |
+| **0.19.23-2** | MangoWM `0.19.23`, wlroots `0.20.3`, SceneFX `0.5` | Offline Arch `x86_64` build (`libinput 1.33.1-1`, `libdisplay-info 0.4.0-1`, `libliftoff 0.5.0-1`), 14 SHA-256 checks, zero-fuzz patches, `makepkg -C --check`, staged ELF validation, and package manifest inspection. Physical Intel HD 4000 graphical acceptance pending. |
 | **0.19.23-1** | MangoWM `0.19.23`, wlroots `0.20.3`, SceneFX `0.5` | Offline Arch `x86_64` build (`libinput 1.33.1`, `libdisplay-info 0.4.0`), 12 SHA-256 checks, zero-fuzz patches, `makepkg --check`, `$ORIGIN` private-lib check. No graphical runtime test. |
 | **0.19.22-1** | MangoWM `0.19.22`, wlroots `0.20.3`, SceneFX `0.5` | Offline Arch `x86_64` build (`libinput 1.33.1`, `libdisplay-info 0.4.0`), 12 SHA-256 checks, zero-fuzz patches, `makepkg --check`, `$ORIGIN` private-lib check. No graphical runtime test. |
 | **0.19.20-1** | MangoWM `0.19.20`, wlroots `0.20.3`, SceneFX `0.5` | Offline Arch `x86_64` build (`libinput 1.33.1`, `libdisplay-info 0.4.0`), 12 SHA-256 checks, zero-fuzz patches, `makepkg --check`, `$ORIGIN` private-lib check. No graphical runtime test. |
@@ -129,15 +135,16 @@ An earlier `0.19.0` checkpoint (not packaged) measured 3×40 s `pidstat` samples
 
 - **Hardware/OS scope:** Tested only on Intel HD Graphics 4000 (`i915`) on Arch Linux `x86_64`. Other GPUs, outputs, kernels, distros and rolling-release dependency versions are untested.
 - **Display caveats:** Pause-time CRTC-disable diagnostics occurred with unpatched MangoWM. An active Noctalia Night Light gamma LUT can persist after normal exit (also reproduced with stock MangoWM), so the display must not be assumed neutral.
-- **Source-reviewed risks (not runtime failures, carried over from 0.19.9-1):** CTM restoration cannot be guaranteed if DRM master access is lost or shutdown cleanup fails. An unrelated atomic commit failure can be misclassified as a CTM rejection, disabling saturation until configuration reload or output recreation. Output-management configuration testing does not stage and fully validate the CTM state later applied. Separate unreleased hardening work addresses these paths but is not included in the 0.19.18-1, 0.19.19-1, 0.19.20-1, 0.19.22-1 or 0.19.23-1 packages.
-- **Rolling ABI note:** The package records the `libdisplay-info` shared-library ABI found at build time. Pacman may block an incompatible upgrade until MangoCTM is rebuilt against the new library; rebuild the full private stack in a fully updated environment and check it before installing. Other system-library ABIs are not tracked. Do not work around missing libraries by symlinking different SONAME versions or forcing a partial upgrade.
+- **CTM retry & fallback behavior (`0.19.23-2`):** If a combined commit fails while a plain commit without the CTM change succeeds, MangoCTM schedules up to two retry frames. On exhaustion, it attempts an explicit neutral reset for non-neutral requests; if only a plain commit succeeds, the hardware CTM state is logged as `UNKNOWN`. Reloading config or disabling/re-enabling the output resets the retry budget. A completely failed commit leaves the CTM request pending. Repeated transient errors can still exhaust the budget.
+- **Output management & shutdown:** `TEST_ONLY` validates the requested pending CTM directly (before adaptive-sync probing), while apply may recover via fallback; a successful apply alone does not prove hardware saturation. Shutdown CTM restoration verifies neutral readback while DRM master is held, but cannot guarantee restoration after `SIGKILL`, crashes, or loss of DRM master.
+- **Rolling ABI note:** The package records the `libdisplay-info` and `libliftoff` shared-library ABIs found at build time. Pacman may block an incompatible upgrade until MangoCTM is rebuilt against the new libraries; rebuild the full private stack in a fully updated environment and check it before installing. Other system-library ABIs are not tracked. Do not work around missing libraries by symlinking different SONAME versions or forcing a partial upgrade. Path checks in `mango-ctm` verify resolved locations and missing libs, but cannot guarantee ABI integrity after arbitrary manual binary replacement.
 
 ---
 
 ## Pinned Sources & Licensing
 
 - **Sources:** MangoWM `0.19.23` (upstream release tag archive, commit `7386c59c0a14f4ac99d63163263d23076126632f`), wlroots `0.20.3` (`4748d7d6088bf598e8f0858f128b9d2c99f3f6e0`), SceneFX `0.5` (`37ccd723bef49e6891156ffafce8f549f01446cc`). `wlroots-libinput-1.33.patch` backports upstream wlroots `34faf7a8f48513729856b505324b9dcefc5247c9` for libinput 1.33 compatibility.
-- **Tests:** The packaging patches add CTM and saturation behavior plus regression tests for CTM state/blob lifecycle and saturation, which `PKGBUILD`'s `check()` runs.
-- **Private RUNPATH:** `scrub-unused-rpath.py` clears Meson's leftover build-tree string from an unused `.dynstr` slot after stripping, checks that the old path is confined to the expected slot and aborts on unexpected layouts, keeping `$ORIGIN` as the sole live `RUNPATH` without adding a global loader path or running against installed binaries.
+- **Tests:** `PKGBUILD`'s `check()` runs wlroots `ctm-blobs`/`ctm-state`, MangoWM `tests/saturation.c`, and `check-reliability.py` (monitor CTM policy state machine + live ELF64 `.dynstr` safety fixtures). `package()` verifies staged ELF `SONAME`, `RUNPATH`, `DT_NEEDED`, private-library resolution, and absence of `$srcdir` leaks across all three packaged binaries.
+- **Private RUNPATH:** `scrub-unused-rpath.py` parses ELF64 `.dynamic`, `.dynsym`, `.gnu.version_d`, and `.gnu.version_r` references to prove Meson's leftover build-tree string slot in `.dynstr` is unreferenced, validates on a temporary copy, and replaces the staged binary atomically—keeping `$ORIGIN` as the sole live `RUNPATH` without adding a global loader path or touching installed binaries.
 - **Licenses:** MangoWM is `GPL-3.0-or-later`; wlroots and SceneFX are `MIT`. Their upstream license texts are preserved in `licenses/` and installed under `/usr/share/licenses/mangowm-ctm/`. See [LICENSING.md](LICENSING.md) for the licenses applying to original MangoCTM files and patches; this does not relicense upstream code.
 - **AI disclosure:** Implementation and documentation were AI-assisted; hardware operation, observations, and acceptance testing were led by a human.
