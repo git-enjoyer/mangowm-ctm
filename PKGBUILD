@@ -17,11 +17,10 @@ depends=(
 makedepends=(meson ninja pkgconf gcc wayland-protocols python binutils)
 options=('!lto' '!debug')
 
-_wlr=4748d7d6088bf598e8f0858f128b9d2c99f3f6e0
 _wlrver=0.20.3
 _scene=37ccd723bef49e6891156ffafce8f549f01446cc
 source=(
-  "wlroots-${_wlr}.tar.gz::https://gitlab.freedesktop.org/wlroots/wlroots/-/archive/${_wlr}/wlroots-${_wlr}.tar.gz"
+  "https://gitlab.freedesktop.org/wlroots/wlroots/-/releases/${_wlrver}/downloads/wlroots-${_wlrver}.tar.gz"
   "scenefx-${_scene}.tar.gz::https://github.com/wlrfx/scenefx/archive/${_scene}.tar.gz"
   "mango-${pkgver}.tar.gz::https://github.com/mangowm/mango/archive/refs/tags/${pkgver}.tar.gz"
   wlroots-ctm.patch
@@ -37,7 +36,7 @@ source=(
   standalone-MIT-LICENSE
 )
 sha256sums=(
-  5824878b5fde4092656406ff9aa95057329ad4ab62b8e3b346e7afbe6137379f
+  461111b1642392c274d09b661147ed53e71e557c096ff63c9ff1ee1831b9fb62
   7f595ead422fa12c1aae2af65402d1cf78ac6a8726cfb5a511b208a788981e13
   9de70daf5bf9417eed67ec283571b3f0ace67e44f77ba9ae494bd4b9ed925a1a
   92810aee855c443b825a86dcc39abbb77c1bceb4fdc8f9ec46dc4de8cfca4c79
